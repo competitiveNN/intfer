@@ -5,36 +5,36 @@
 # All review history lives ONLY in those files -- this file carries no findings.
 
 # llamacpp
-https://github.com/ggml-org/llama.cpp          # llamacpp.txt
-https://github.com/Torchit1/llama.cpp          # fork_b580.txt (docs/FORK_B580_SUMMARY.md)
-https://github.com/snailium/llama.cpp-sycl-intel-b70
-https://github.com/Anbeeld/beellama.cpp        # beellama.txt
-https://github.com/edagher92-coder/arc-llm-lab
-https://github.com/IST-DASLab/disaggregated-llama.cpp.git
-https://github.com/ggml-org/llama.cpp/pull/30971
+https://github.com/ggml-org/llama.cpp          # analyzed/llamacpp.txt
+https://github.com/Torchit1/llama.cpp          # analyzed/fork_b580.txt (docs/FORK_B580_SUMMARY.md)
+https://github.com/snailium/llama.cpp-sycl-intel-b70          # analyzed/snailium.txt
+https://github.com/Anbeeld/beellama.cpp        # analyzed/beellama.txt
+https://github.com/edagher92-coder/arc-llm-lab               # analyzed/arc_llm_lab.txt
+https://github.com/IST-DASLab/disaggregated-llama.cpp.git    # analyzed/disaggregated_llama.txt
+https://github.com/ggml-org/llama.cpp/pull/30971            # analyzed/llama_cpp_pr_30971.txt
 
 # mla
-https://github.com/sootaugur/qwen-mla-vllm     # mla.txt
-https://huggingface.co/sabicap/sabi-noema-mla  # mla.txt
+https://github.com/sootaugur/qwen-mla-vllm     # analyzed/mla.txt
+https://huggingface.co/sabicap/sabi-noema-mla  # analyzed/mla.txt
 
 # intel focused
-https://github.com/doopeworld/GRIMOIRE         # grimoire.txt
-https://github.com/SearchSavior/Arcaine
-https://github.com/vllm-project/vllm-xpu-kernels   # vllm_xpu.txt
-https://github.com/sgl-project/sgl-kernel-xpu  # sgl_kernel_xpu.txt
-https://github.com/rizagp/arcinferzero
+https://github.com/doopeworld/GRIMOIRE         # analyzed/grimoire.txt
+https://github.com/SearchSavior/Arcaine                       # analyzed/arcaine.txt
+https://github.com/vllm-project/vllm-xpu-kernels   # analyzed/vllm_xpu.txt
+https://github.com/sgl-project/sgl-kernel-xpu  # analyzed/sgl_kernel_xpu.txt
+https://github.com/rizagp/arcinferzero                       # analyzed/arcinferzero.txt
 
 # moe
-https://github.com/FlashML-org/FreeToken
-https://github.com/Niko1221/Strata             # strata.txt
-https://github.com/Indras-Mirror/Xolotl
-https://github.com/mw00/project-maya
+https://github.com/FlashML-org/FreeToken                     # analyzed/freetoken.txt
+https://github.com/Niko1221/Strata             # analyzed/strata.txt
+https://github.com/Indras-Mirror/Xolotl                     # analyzed/xolotl.txt
+https://github.com/mw00/project-maya                         # analyzed/project_maya.txt
 
 # other
-https://github.com/cosmonomic/pulsarlm         # pulsarlm.txt
-https://github.com/jitllm/jitllm
-https://github.com/gufo-org/gufo              # gufo.txt
-https://github.com/ashhart/TensorFold
+https://github.com/cosmonomic/pulsarlm         # analyzed/pulsarlm.txt
+https://github.com/jitllm/jitllm          # analyzed/jitllm.txt
+https://github.com/gufo-org/gufo              # analyzed/gufo.txt
+https://github.com/ashhart/TensorFold                        # analyzed/tensorfold.txt
 https://github.com/Neroued/ninfer              # project origin -- port ninfer to local 2xB580 setup
 
 # REVIEWED BUT NOT IMPLEMENTED (each declined/falsified with its reason in the history file):
@@ -44,8 +44,8 @@ https://github.com/Neroued/ninfer              # project origin -- port ninfer t
 #   One line each: see the per-source file named above.
 
 # ALREADY IMPLEMENTED (adopted from the surveys, all shipped and gated):
-#   INTFER_UNCACHED_HOST_USM uncached host-USM allocator -- Strata S1 (strata.txt).
-#   INTFER_MLA_ATTN own MLA/GA latent-projection attention -- mla.txt.
-#   INTFER_DRAFT_SOURCE=pinned + async draft producer (draft_async) -- dflash.txt.
-#   INTFER_LA_CONV_PREP_WG launch-geometry knob -- llamacpp.txt (norm.cpp survey).
-#   scripts/knob_sweep.sh knob-product A/B harness -- grimoire.txt.
+#   INTFER_UNCACHED_HOST_USM uncached host-USM allocator -- Strata S1 (analyzed/strata.txt).
+#   INTFER_MLA_ATTN own MLA/GA latent-projection attention -- analyzed/mla.txt.
+#   INTFER_DRAFT_SOURCE=pinned + async draft producer (draft_async) -- analyzed/dflash.txt.
+#   INTFER_LA_CONV_PREP_WG launch-geometry knob -- analyzed/llamacpp.txt (norm.cpp survey).
+#   scripts/knob_sweep.sh knob-product A/B harness -- analyzed/grimoire.txt.

@@ -54,17 +54,18 @@ DeviceManager DeviceManager::discover(const std::string& name_filter) {
     ctx.max_compute_units    = dev.get_info<sycl::info::device::max_compute_units>();
 
 #ifdef INTFER_HAS_L0
-    auto ze_dev = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(dev);
-    for (const auto& g : l0_gpus) {
-      if (g.device == ze_dev) {
-        ctx.ze_driver  = g.driver;
-        ctx.ze_device  = g.device;
-        ctx.ze_context = g.context;
-        break;
-      }
+    if (dev.get_backend() == sycl::backend::ext_oneapi_level_zero) {
+        auto ze_dev = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(dev);
+        for (const auto& g : l0_gpus) {
+          if (g.device == ze_dev) {
+            ctx.ze_driver  = g.driver;
+            ctx.ze_device  = g.device;
+            ctx.ze_context = g.context;
+            break;
+          }
+        }
     }
 #endif
-
     mgr.devices_.push_back(std::move(ctx));
   }
 

@@ -109,8 +109,7 @@ gate_gpu_count() {
     gate_env_diagnose "'$sycl_ls' is not executable on PATH."
     return 1
   fi
-  local n
-  n="$("$sycl_ls" 2>/dev/null | grep -c "\[level_zero:gpu\]")" || true
+  n="$("$sycl_ls" 2>/dev/null | grep -Ec "level_zero:gpu|ext_oneapi_level_zero:gpu|opencl:gpu")" || true
   printf '%s\n' "${n:-0}"
   return 0
 }

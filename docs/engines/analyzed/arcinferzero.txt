@@ -1,0 +1,22 @@
+# rizagp/arcinferzero -- survey record
+# https://github.com/rizagp/arcinferzero -- history of the review of this source (dated).
+# Survey 2026-11-01. NO CLONE AVAILABLE on this box (no directory under
+# /var/home/fra/dev/intfer-upstream or /var/home/fra/dev/models), so the
+# source was not read and no perf idea was extracted. Declined as UNREACHABLE:
+# an engine survey that cannot read the source cannot certify a port.
+# Path style: intfer/<repo-relative path> | upstream/<clone-relative path, the
+# clone named by the header line above> | external/<a path outside both trees> |
+# absent/<a path the author asserts does not exist>. A CITATION carries a
+# location (":line") AND a path; a bare basename is refused.
+# Verdict: NO CLONE ON BOX -- declined as unreachable; no code copied, no flag added.
+
+## pipe-delimited record (2026-11-01)
+# Format: NAME | upstream file:line | what it does | intfer seam | round trips/launches removed | weight-format wall? no-P2P? | effort | already shipped?
+rizagp/arcinferzero (unreachable) | absent/clone | no source read on this box | none | 0 (declined: no clone) | n/a | n/a | no -- NOT SURVEYED (no clone available; if a clone lands later, re-survey before any claim)
+
+## CONCLUSION
+
+No clone available on this box for https://github.com/rizagp/arcinferzero; the source was not read and no perf
+idea was extracted. Recorded as declined/unreachable rather than left as a
+dangling SOURCES.txt entry. If a clone is later acquired, re-survey it and
+replace this stub with real findings before claiming any port.

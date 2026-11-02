@@ -70,7 +70,7 @@ loadlog_arm() { # $1 = label; the rest is the command (env comes from the caller
   local mon=$!
   "$@" > "$log" 2>&1
   local rc=$?
-  kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null
+kill -- -"$mon" 2>/dev/null || kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null
 
   _LL_LOG="$log"; _LL_MAX="$(loadlog_max "$tr" 2>/dev/null || true)"; _LL_USABLE=1
   if [ -z "$_LL_MAX" ] || ! awk -v m="$_LL_MAX" -v q="$INTFER_QUIET_LOAD" \

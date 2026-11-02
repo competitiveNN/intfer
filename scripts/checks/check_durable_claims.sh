@@ -63,9 +63,9 @@
 # the number recorded here is COMPARED against the derivation on every run, so a record
 # that grows the class turns this header stale and the checker REFUSES -- the same
 # make-the-tally-stale-by-design mechanism scripts/gate_inventory.sh uses.
-# RATIO-CENSUS: 95   (per record: HISTORY.md=18 AGENTS.md=10 FORK_B580_SUMMARY.md=5
+# RATIO-CENSUS: 97   (per record: HISTORY.md=28 contributing.md=2 FORK_B580_SUMMARY.md=5
 #   audit-log-tooling.md=56 next_plan.md=2 seam_audit_b.md=2 upstream_sgl_survey.md=1
-#   gufo.txt=1;
+#   PREFILL_SWEEP_PLAN_27B_INT2_V2.md=1;
 #   total occurrences, not lines, and lines carrying a harvest tally or a run-result
 #   are excluded so one line is never counted in two classes. Re-derived 96 -> 87 when
 #   the tally harvest widened to the bare `N/N CAUGHT` wording, which moved 9 occurrences

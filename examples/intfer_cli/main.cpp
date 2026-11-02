@@ -4616,7 +4616,7 @@ static void kv_kvarn_append(Layer& ly, int n_kv, int hd, int pos, bool is_k){
         var += diff * diff;
       }
     var /= (float)((t1 - t0 + 1) * hd);
-    float stddev = std::sqrtf(var);
+    float stddev = sqrtf(var);
     const float eps = 1e-5f;
     float s = std::max(3.f * stddev, eps) / 127.f;
     sc[(size_t)kvh * smax + g] = s;
@@ -10620,7 +10620,7 @@ int main(int argc, char** argv){
       size_t dot = model_name.rfind(".intifer");
       if(dot == std::string::npos) dot = model_name.rfind(".intfer");
       if(dot != std::string::npos) model_name = model_name.substr(0, dot);
-      for(const char* suf : {"-sc", "-full", "-noembed", "-host", "-int2"}){
+      for(const char* suf : {"-sc", "-full", "-noembed", "-host", "-int2-v2", "-int2", "-v2"}){
         size_t s = model_name.rfind(suf);
         if(s != std::string::npos && s + strlen(suf) == model_name.size())
           model_name = model_name.substr(0, s);
@@ -10669,7 +10669,7 @@ int main(int argc, char** argv){
       // Self-contained mode: -m /path/to/model-sc.intifer ->
       // config in sibling dirs (same basename minus any -sc/-full suffix).
       std::string base = model_name;
-      for(const char* suf : {"-sc", "-full", "-noembed", "-int2"}){
+      for(const char* suf : {"-sc", "-full", "-noembed", "-int2-v2", "-int2", "-v2"}){
         size_t s = base.rfind(suf);
         if(s != std::string::npos) base = base.substr(0, s);
       }

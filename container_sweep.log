@@ -1,0 +1,37 @@
+ 
+:: initializing oneAPI environment ...
+   _run_sweep_container.sh: BASH_VERSION = 5.2.21(1)-release
+   args: Using "$@" for setvars.sh arguments: --force
+:: ccl -- latest
+:: compiler -- latest
+:: debugger -- latest
+:: dev-utilities -- latest
+:: dnnl -- latest
+:: dpl -- latest
+:: ipp -- latest
+:: ippcp -- latest
+:: mkl -- latest
+:: mpi -- latest
+:: tbb -- latest
+:: tcm -- latest
+:: umf -- latest
+:: vtune -- latest
+:: oneAPI environment initialized ::
+ 
++ set -uo pipefail
++++ dirname scripts/knob_sweep.sh
+++ cd scripts
+++ pwd
++ SCRIPT_DIR=/root/intfer/scripts
+++ cd /root/intfer/scripts/..
+++ pwd
++ ROOT=/root/intfer
++ BUILD_DIR=/root/intfer/build
++ BIN=/root/intfer/build/examples/intfer_cli/intfer_cli
++ MODEL=/root/data/models/intfer/Qwen3.8-27B-int2-v2.intifer
++ ROUNDS=3
++ '[' -z /root/data/models/intfer/Qwen3.8-27B-int2-v2.intifer ']'
++ '[' -x /root/intfer/build/examples/intfer_cli/intfer_cli ']'
++ echo 'FAIL: cli binary missing: /root/intfer/build/examples/intfer_cli/intfer_cli'
+FAIL: cli binary missing: /root/intfer/build/examples/intfer_cli/intfer_cli
++ exit 1

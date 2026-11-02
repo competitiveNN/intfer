@@ -1,0 +1,344 @@
++ set -uo pipefail
++++ dirname scripts/knob_sweep.sh
+++ cd scripts
+++ pwd
++ SCRIPT_DIR=/var/home/fra/dev/intfer/scripts
+++ cd /var/home/fra/dev/intfer/scripts/..
+++ pwd
++ ROOT=/var/home/fra/dev/intfer
++ BUILD_DIR=/var/home/fra/dev/intfer/build
++ BIN=/var/home/fra/dev/intfer/build/examples/intfer_cli/intfer_cli
++ MODEL=/var/home/fra/data/models/intfer/Qwen3.8-27B-int2-v2.intifer
++ ROUNDS=2
++ '[' -z /var/home/fra/data/models/intfer/Qwen3.8-27B-int2-v2.intifer ']'
++ '[' -x /var/home/fra/dev/intfer/build/examples/intfer_cli/intfer_cli ']'
++ '[' -f /var/home/fra/data/models/intfer/Qwen3.8-27B-int2-v2.intifer ']'
++ python3 -c 'open('\''/dev/dri/renderD128'\'','\''rb'\'').close()'
++ set +u
++ source /opt/intel/oneapi/setvars.sh --force
++ set -u
++ . /var/home/fra/dev/intfer/scripts/lib/_gate_build.sh
++ . /var/home/fra/dev/intfer/scripts/lib/_gate_precond.sh
++ . /var/home/fra/dev/intfer/scripts/lib/_gate_loadlog.sh
+++ '[' -n '' ']'
+++ _GATE_LOADLOG=1
+++ : 20.0
+++ : /proc/loadavg
+++ : 1
++ gate_require_build intfer_cli
++ local target=intfer_cli
++ local dir=/var/home/fra/dev/intfer/build
++ local gate log
++ '[' -z intfer_cli ']'
++ '[' 0 = 1 ']'
++ '[' '!' -f /var/home/fra/dev/intfer/build/build.ninja ']'
++ '[' '!' -f /var/home/fra/dev/intfer/build/Makefile ']'
+++ basename scripts/knob_sweep.sh .sh
++ gate=knob_sweep
++ log=/var/home/fra/dev/intfer/build/gate_knob_sweep_build.log
++ cmake --build /var/home/fra/dev/intfer/build --target intfer_cli
++ return 0
++ gate_require_device
++ python3 -c 'open('\''/dev/dri/renderD128'\'','\''rb'\'').close()'
++ local n rc=0
+++ gate_gpu_count
+++ local sycl_ls=sycl-ls
+++ '[' '!' -x sycl-ls ']'
+++ command -v sycl-ls
++++ sycl-ls
++++ grep -c level_zero:gpu
+++ n=2
+++ printf '%s\n' 2
+++ return 0
++ n=2
++ '[' 0 '!=' 0 ']'
++ '[' -z 2 ']'
++ '[' 2 -lt 1 ']'
++ return 0
++ gate_require_gpus 2
++ local need=2 n
++ '[' -z 2 ']'
+++ gate_gpu_count
+++ local sycl_ls=sycl-ls
+++ '[' '!' -x sycl-ls ']'
+++ command -v sycl-ls
++++ sycl-ls
++++ grep -c level_zero:gpu
+++ n=2
+++ printf '%s\n' 2
+++ return 0
++ n=2
++ '[' 2 -lt 2 ']'
++ echo 'precondition: 2 GPU(s) visible (need 2)'
+precondition: 2 GPU(s) visible (need 2)
++ return 0
+++ date -u +%Y%m%dT%H%M%SZ
++ LOGDIR=/var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z
++ loadlog_init /var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z
++ LOADLOG_DIR=/var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z
++ mkdir -p /var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z
++ echo 'loadlog: per-arm logs in /var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z (threshold load1 < 20.0)'
++ DEFAULT_KNOBS='INTFER_DECODE1_WG:-,16,64,256|INTFER_XMX_WG:-,16|INTFER_LA_CONV_PREP_WG:-,64'
++ KNOB_SPEC=INTFER_WAVE_LAUNCH_FUSE:-,1
++ KNOB_NAMES=()
++ declare -a KNOB_NAMES
++ declare -A KNOB_VALS
++ KNOBS=()
++ IFS='|'
++ read -ra PAIRS
++ for p in "${PAIRS[@]}"
++ '[' -n INTFER_WAVE_LAUNCH_FUSE:-,1 ']'
++ knob=INTFER_WAVE_LAUNCH_FUSE
++ vals=-,1
++ '[' -n INTFER_WAVE_LAUNCH_FUSE ']'
++ '[' -n -,1 ']'
++ KNOBS+=("$knob")
++ KNOB_NAMES+=("$knob")
+++ tr , '\n'
++ KNOB_VALS["$knob"]=$'-\n1'
++ NKNOBS=1
++ PRODUCT=()
++ walk 0 ''
++ local depth=0 acc=
++ '[' 0 -eq 1 ']'
++ local knob=INTFER_WAVE_LAUNCH_FUSE
++ local $'vals=-\n1'
++ local v
++ IFS=
++ read -r v
++ '[' -n - ']'
++ '[' - = - ']'
++ walk 1 ''
++ local depth=1 acc=
++ '[' 1 -eq 1 ']'
++ PRODUCT+=("$acc")
++ return
++ IFS=
++ read -r v
++ '[' -n 1 ']'
++ '[' 1 = - ']'
++ walk 1 ' INTFER_WAVE_LAUNCH_FUSE=1'
++ local depth=1 'acc= INTFER_WAVE_LAUNCH_FUSE=1'
++ '[' 1 -eq 1 ']'
++ PRODUCT+=("$acc")
++ return
++ IFS=
++ read -r v
++ BASELINE=
++ declare -A result_lines
++ run_combo 'BASELINE()'
++ local 'label=BASELINE()'
++ shift
++ local r log prof rc
++ local knob
+++ seq 1 2
++ for r in $(seq 1 "$ROUNDS")
++ log='/var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z/BASELINE()_r1.log'
++ local kv
++ loadlog_arm 'BASELINE()_r1' /var/home/fra/dev/intfer/build/examples/intfer_cli/intfer_cli -m /var/home/fra/data/models/intfer/Qwen3.8-27B-int2-v2.intifer --gpu --tp 2 --ids -p 'The history of artificial intelligence and machine learning.' -n 4 --no-stream
++ local 'label=BASELINE()_r1'
++ shift
++ local 'log=/var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z/BASELINE()_r1.log' 'tr=/var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z/BASELINE()_r1.load'
++ '[' -d /var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z ']'
++ :
++ local mon=547330
++ /var/home/fra/dev/intfer/build/examples/intfer_cli/intfer_cli -m /var/home/fra/data/models/intfer/Qwen3.8-27B-int2-v2.intifer --gpu --tp 2 --ids -p 'The history of artificial intelligence and machine learning.' -n 4 --no-stream
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
+/var/home/fra/dev/intfer/scripts/lib/_gate_loadlog.sh: line 64: 547331 Killed                     "$@" > "$log" 2>&1
++ local rc=137
++ kill 547330
++ wait 547330
++ _LL_LOG='/var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z/BASELINE()_r1.log'
+++ loadlog_max '/var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z/BASELINE()_r1.load'
++ _LL_MAX=3.64
++ _LL_USABLE=1
++ '[' -z 3.64 ']'
++ awk -v m=3.64 -v q=20.0 'BEGIN{exit !(m+0 < q+0)}'
++ '[' 1 = 1 ']'
++ echo 'loadlog: BASELINE()_r1 USABLE max_load1=3.64 log=/var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z/BASELINE()_r1.log'
+loadlog: BASELINE()_r1 USABLE max_load1=3.64 log=/var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z/BASELINE()_r1.log
++ return 137
++ rc=137
++ for knob in "${KNOBS[@]}"
++ unset INTFER_WAVE_LAUNCH_FUSE
++ '[' 137 -ne 0 ']'
++ result_lines["$label"]+=$'r1 FAILED rc=137 log=/var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z/BASELINE()_r1.log\n'
++ continue
++ for r in $(seq 1 "$ROUNDS")
++ log='/var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z/BASELINE()_r2.log'
++ local kv
++ loadlog_arm 'BASELINE()_r2' /var/home/fra/dev/intfer/build/examples/intfer_cli/intfer_cli -m /var/home/fra/data/models/intfer/Qwen3.8-27B-int2-v2.intifer --gpu --tp 2 --ids -p 'The history of artificial intelligence and machine learning.' -n 4 --no-stream
++ local 'label=BASELINE()_r2'
++ shift
++ local 'log=/var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z/BASELINE()_r2.log' 'tr=/var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z/BASELINE()_r2.load'
++ '[' -d /var/home/fra/dev/intfer/build/knob_sweep_20261101T213039Z ']'
++ :
++ local mon=550402
++ /var/home/fra/dev/intfer/build/examples/intfer_cli/intfer_cli -m /var/home/fra/data/models/intfer/Qwen3.8-27B-int2-v2.intifer --gpu --tp 2 --ids -p 'The history of artificial intelligence and machine learning.' -n 4 --no-stream
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1
++ :
++ awk '{print $1}' /proc/loadavg
++ sleep 1

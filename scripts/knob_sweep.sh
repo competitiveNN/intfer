@@ -57,7 +57,9 @@ if ! python3 -c "open('/dev/dri/renderD128','rb').close()" 2>/dev/null; then
   echo "SKIP: no render-node access from this shell." >&2; exit 2
 fi
 
+set +u
 source /opt/intel/oneapi/setvars.sh --force >/dev/null 2>&1
+set -u
 
 # ---- shared helpers (sourced, never executed) ----
 . "$SCRIPT_DIR/lib/_gate_build.sh"
@@ -67,6 +69,15 @@ source /opt/intel/oneapi/setvars.sh --force >/dev/null 2>&1
 gate_require_build intfer_cli || exit 1
 gate_require_device || exit 2
 gate_require_gpus 2 || exit 2
+
+# ---- best-effort safetensors/config resolve (host + container paths) ----
+ST_INDEX=""
+for cand in \
+  "/var/home/fra/data/models/safetensors/Qwen3.8-27B/model.safetensors.index.json" \
+  "/root/data/models/safetensors/Qwen3.8-27B/model.safetensors.index.json" \
+  "/home/fra/data/models/safetensors/Qwen3.8-27B/model.safetensors.index.json"; do
+  if [ -f "$cand" ]; then ST_INDEX="$cand"; break; fi
+done
 
 LOGDIR="$BUILD_DIR/knob_sweep_$(date -u +%Y%m%dT%H%M%SZ)"
 loadlog_init "$LOGDIR" >/dev/null
@@ -142,7 +153,7 @@ run_combo() { # $1 = label; remaining args = "KNOB=v ..." env prefix
       export "$kv"
     done
     loadlog_arm "${label}_r${r}" \
-      "$BIN" -m "$MODEL" --gpu --tp 2 --ids \
+      "$BIN" -m "$MODEL" ${ST_INDEX:+-s "$ST_INDEX"} --gpu --tp 2 --ids \
         -p "The history of artificial intelligence and machine learning." -n 4 \
         --no-stream
     rc=$?

@@ -20,7 +20,7 @@
 # the disposition and cites the line range; it does not restate reasoning that
 # would then have two homes and drift.
 #
-# FORMAT, matched from the per-source history files (intfer/docs/engines/strata.txt:25-26):
+# FORMAT, matched from the per-source history files (intfer/docs/engines/analyzed/strata.txt:25-26):
 #   NAME | upstream file:line | what it does | intfer seam |
 #   round trips/launches removed | weight-format wall? no-P2P? | effort |
 #   already shipped?
@@ -31,7 +31,7 @@
 # ============================================================================
 # SURVEY 1 -- PulsarLM (github.com/cosmonomic/pulsarlm), 2026-10-21.
 # Clone: /var/home/fra/dev/intfer-upstream/pulsarlm, read-only.
-# VERDICT: 0 candidates transfer. Longer decision record: docs/engines/pulsarlm.txt
+# VERDICT: 0 candidates transfer. Longer decision record: docs/engines/analyzed/pulsarlm.txt
 # (the SECOND SURVEY block appended 2026-10-21, which supersedes that file's
 # first-pass line ranges and corrects its "no speculative decoding machinery"
 # claim -- intfer DOES have speculative decode, intfer/examples/intfer_cli/main.cpp:11180-11250).
@@ -82,7 +82,7 @@ PulsarLM flash-decode split+combine, GQA packing into MMA rows 0..group-1 | puls
 # device-resident-paged-KV engine has neither the backend, nor the device-attention
 # seam, nor the memory objective this tree optimises for; and its one genuine
 # capability gap (eviction policy) is already solved here by a different mechanism
-# (snapshot/resume prefix cache). Longer record: docs/engines/pulsarlm.txt
+# (snapshot/resume prefix cache). Longer record: docs/engines/analyzed/pulsarlm.txt
 # SECOND SURVEY block.
 
 # ============================================================================
@@ -91,7 +91,7 @@ PulsarLM flash-decode split+combine, GQA packing into MMA rows 0..group-1 | puls
 # VERDICT: every HIP kernel is blocked by the DashQ INT2 weight-format wall and by
 # no-P2P (gufo is single-GPU too, so it has no P2P either -- the two trees share
 # that constraint rather than solving each other's). Only HOST-SIDE SCHEDULING
-# knowledge transfers. Longer decision record: docs/engines/gufo.txt.
+# knowledge transfers. Longer decision record: docs/engines/analyzed/gufo.txt.
 # ============================================================================
 
 # Format: NAME | upstream file:line | what it does | intfer seam | round trips/launches removed | weight-format wall? no-P2P? | effort | already shipped?
@@ -155,4 +155,4 @@ gufo near-miss INTFER_MLP_PARTIAL_DOWN / INTFER_LA_OUT_TP2 | intfer's own TP=2 s
 # per-cohort cost table) rather than an unimplemented whole. The two open items are
 # host-side and cheap: learn the prefix-cache divergence point (effort S), and add
 # an explicit speculative-scratch reserve (effort S). Both are decided by operator
-# runs, neither by a tok/s. Longer record: docs/engines/gufo.txt.
+# runs, neither by a tok/s. Longer record: docs/engines/analyzed/gufo.txt.
