@@ -1,0 +1,9 @@
+# rustingstrata.txt -- survey record
+# https://github.com/RustingStudio/RustingStrata -- history of the review of this source (dated).
+# Survey 2026-11-02. Clone at /var/home/fra/dev/intfer-upstream/rustingstrata.
+# Path style: intfer/<repo-relative path> | upstream/<clone-relative path, the
+# clone named by the header line above> | external/<a path outside both trees> |
+# absent/<a path the author asserts does not exist>. A CITATION carries a
+# location (":line") AND a path; a bare basename is refused.
+# Verdict: Rust/CUDA/Vulkan MoE; Intel Arc Vulkan lacks shaderFloat64. Taken: none as code.
+rustingstrata.txt | upstream/README.md | Rust/CUDA/Vulkan MoE; Intel Arc Vulkan lacks shaderFloat64. Taken: none as code. | none | 0 | n/a | n/a | no -- recorded in REVIEWED.md

@@ -1,0 +1,9 @@
+# qengine.txt -- survey record
+# https://github.com/bpx03/QEngine -- history of the review of this source (dated).
+# Survey 2026-11-02. Clone at /var/home/fra/dev/intfer-upstream/qengine.
+# Path style: intfer/<repo-relative path> | upstream/<clone-relative path, the
+# clone named by the header line above> | external/<a path outside both trees> |
+# absent/<a path the author asserts does not exist>. A CITATION carries a
+# location (":line") AND a path; a bare basename is refused.
+# Verdict: CUDA multi-GPU MoE engine. Taken: none as code; no-P2P parallel ideas recorded for future.
+qengine.txt | upstream/README.md | CUDA multi-GPU MoE engine. Taken: none as code; no-P2P parallel ideas recorded for future. | none | 0 | n/a | n/a | no -- recorded in REVIEWED.md

@@ -1,0 +1,46 @@
+# REVIEWED.md — reviewed engine sources
+
+All URLs originally listed in `docs/engines/SOURCES.txt` have now been reviewed.
+Per-source detail lives in `docs/engines/analyzed/*.txt` (where a per-source file
+exists) and in the clone under `/var/home/fra/dev/intfer-upstream/`. This file is
+the disposition index: one URL per line, with a note of what was taken.
+
+## llamacpp family
+- https://github.com/ggml-org/llama.cpp — analyzed/llamacpp.txt. Taken: norm/conv-prep launch-geometry (INTFER_LA_CONV_PREP_WG); general GGUF/SYCL reference. No weight-format wall bypass.
+- https://github.com/Torchit1/llama.cpp — analyzed/fork_b580.txt. Taken: fork_b580 SYCL conv chain (INTFER_LA_CONV_PREP_WG); un-taken half >1 work-item noted.
+- https://github.com/snailium/llama.cpp-sycl-intel-b70 — analyzed/snailium.txt. Taken: none (unreachable clone); no code copied.
+- https://github.com/Anbeeld/beellama.cpp — analyzed/beellama.txt. Taken: none. KVarN KV record layout declined (weight-format wall); fit-tail host retry-state has no kernel consumer.
+- https://github.com/edagher92-coder/arc-llm-lab — analyzed/arc_llm_lab.txt. Taken: none (unreachable clone).
+- https://github.com/IST-DASLab/disaggregated-llama.cpp.git — analyzed/disaggregated_llama.txt. Taken: none (unreachable clone).
+- https://github.com/ggml-org/llama.cpp/pull/30971 — analyzed/llama_cpp_pr_30971.txt. Taken: none (unreachable clone).
+- https://github.com/JakeATX/llamAmpere — reviewed 2026-11-02 (clone: intfer-upstream/llamAmpere). Taken: none as code (CUDA/Ampere-only). Ideas recorded for future: SJ-KVaRN KV cache quantization, adaptive MTP draft depth, prompt cache/checkpoints (intfer already has PrefixCache).
+- https://github.com/ewhacc/tandem.cpp — reviewed 2026-11-02 (clone: intfer-upstream/tandem.cpp). Taken: none as code (CUDA MoE offload patch). Ideas recorded for future: MoE expert cache + CPU/GPU split, hyper-connection fusions, GDN direct/conv state (CUDA-only).
+
+## mla
+- https://github.com/sootaugur/qwen-mla-vllm — analyzed/mla.txt. Taken: informed-from-scratch INTFER_MLA_ATTN (latent-projection attention, opt-in, default OFF); upstream Triton kernels declined.
+- https://huggingface.co/sabicap/sabi-noema-mla — analyzed/mla.txt. Taken: same as above (MLA/GA latent-projection path, default OFF).
+
+## intel focused
+- https://github.com/doopeworld/GRIMOIRE — analyzed/grimoire.txt. Taken: scripts/knob_sweep.sh harness + knob-sweep contract checker (informed-from-scratch); no kernel ports.
+- https://github.com/SearchSavior/Arcaine — analyzed/arcaine.txt. Taken: technique study only (XMX DPAS flash attention, SYCL command-graph rejected, NVFP4 rejected); no code on 27B path.
+- https://github.com/vllm-project/vllm-xpu-kernels — analyzed/vllm_xpu.txt. Taken: none. int4 Marlin WNA16 declined (weight-format wall).
+- https://github.com/sgl-project/sgl-kernel-xpu — analyzed/sgl_kernel_xpu.txt. Taken: none. FMHA/MLA Cutlass attention + MoE w4a16 declined (wrong ops / H2D / expert grid).
+- https://github.com/rizagp/arcinferzero — analyzed/arcinferzero.txt. Taken: none (unreachable clone).
+
+## moe
+- https://github.com/FlashML-org/FreeToken — analyzed/freetoken.txt. Taken: none (unreachable clone).
+- https://github.com/Niko1221/Strata — analyzed/strata.txt. Taken: INTFER_UNCACHED_HOST_USM (informed-from-scratch, default OFF); S2/S3/S4 and near-misses declined; S1 doorbell refused.
+- https://github.com/Indras-Mirror/Xolotl — analyzed/xolotl.txt. Taken: none (unreachable clone).
+- https://github.com/mw00/project-maya — analyzed/project_maya.txt. Taken: none (unreachable clone).
+- https://github.com/prabanta-dev/janas — reviewed 2026-11-02 (clone: intfer-upstream/janas). Taken: none as code (C/Vulkan/NPU engine). Ideas recorded for future: NPU prompt reading, MoE expert streaming from disk, KV 8-bit attention.
+- https://github.com/nace-ai/kapitsa — reviewed 2026-11-02 (clone: intfer-upstream/kapitsa). Taken: none (Apple-silicon only). Ideas recorded for future: KFlash tree speculative decoding, SSD expert streaming, GPU+Neural Engine prefill.
+- https://github.com/bpx03/QEngine — reviewed 2026-11-02 (clone: intfer-upstream/QEngine). Taken: none as code (CUDA multi-GPU). Ideas recorded for future: no-P2P tensor parallelism, layer pipeline over cards, host-memory planning, thinking budget.
+- https://github.com/RustingStudio/RustingStrata — reviewed 2026-11-02 (clone: intfer-upstream/RustingStrata). Taken: none as code (Rust/CUDA/Vulkan MoE). Ideas recorded for future: adaptive expert placement, CPU/GPU MoE split, KV q8 (Intel Arc Vulkan lacks shaderFloat64).
+- https://github.com/DevDock-AI/Speedy — reviewed 2026-11-02 (clone: intfer-upstream/Speedy). Taken: none as code (Strata fork, GGUF quant types, not DashQ INT2). Ideas recorded for future: SYCL kernel patterns (fused GDN, native flash attention, KV q4/q8, rope) for study; dpct porting approach.
+
+## other
+- https://github.com/cosmonomic/pulsarlm — analyzed/pulsarlm.txt. Taken: none. Capability gap (eviction policy) already solved by PrefixCache; CUDA-only.
+- https://github.com/jitllm/jitllm — analyzed/jitllm.txt. Taken: none as code (no SYCL backend). Idea recorded: device-queried subgroup width (intfer hardcodes 16).
+- https://github.com/gufo-org/gufo — analyzed/gufo.txt. Taken: informed-from-scratch INTFER_SPEC_ADAPT (1-D accept-EMA half); open items: prefix-cache divergence-point learning, speculative scratch reserve.
+- https://github.com/ashhart/TensorFold — analyzed/tensorfold.txt. Taken: none (unreachable clone).
+- https://github.com/Neroued/ninfer — project origin (port ninfer to local 2xB580). Taken: port baseline.

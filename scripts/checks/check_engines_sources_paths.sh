@@ -6,13 +6,13 @@
 # `engines_sources.txt`, and BOTH are tracked:
 #
 #   engines_sources.txt              (repo root)  264 lines  md5 a2d6c65131e9828bdd528f324d80611c
-#   docs/engines/engines_sources.txt              152 lines  md5 72b484ee7862ed5d8baead73365c80c7
+#   docs/engines/survey_dispositions.txt              152 lines  md5 72b484ee7862ed5d8baead73365c80c7
 #
 # The root one carries NINE S1 records; the docs one carries ZERO. A durable
 # record that says `engines_sources.txt:187` therefore names a line that exists in
 # ONE file and not in the other, and a reader has to GUESS which -- the bare
 # spelling resolves only by inferring "root". A refutation this same day probed
-# `docs/engines/engines_sources.txt` (0 S1 hits) and declared a perfectly good
+# `docs/engines/survey_dispositions.txt` (0 S1 hits) and declared a perfectly good
 # root citation FABRICATED, because the probe named the other file. Then a
 # correction replaced the VALID citation with a different set of sites and
 # appended that to the durable record: a retraction that launders a guess into a
@@ -20,7 +20,7 @@
 #
 # THE RULE: a citation must be path-qualified. Two accepted forms:
 #   engines_sources.txt (ROOT):NNN           the 264-line root file
-#   docs/engines/engines_sources.txt:NNN     the 152-line docs file
+#   docs/engines/survey_dispositions.txt:NNN     the 152-line docs file
 # A bare `engines_sources.txt:NNN` is REFUSED. A path-qualified citation is also
 # required to RESOLVE: the line must exist in the file it names and must not be
 # blank -- a citation to a blank line is the same defect in a new dress, and the
@@ -100,18 +100,15 @@ files = sys.argv[2:]
 CITE = re.compile(r"engines_sources\.txt(?P<qual> \(ROOT\))?:(?P<line>\d+)")
 
 def classify(txt, start, m):
-    """-> (kind, line) where kind is 'bare' | 'root' | 'docs' | 'path'."""
+    """-> (kind, line) where kind is 'bare' | 'root' | 'path'."""
     if m.group("qual"):
         return "root", int(m.group("line"))
     pre = txt[max(0, start - 32):start]
-    if pre.endswith("docs/engines/"):
-        return "docs", int(m.group("line"))
     if pre.endswith("/"):
         # An absolute path already names the file. Resolve it where possible.
         tail = pre[pre.rfind("\n") + 1:]
         if tail.startswith("/"):
             return "path", int(m.group("line"))
-        return "docs", int(m.group("line"))
     return "bare", int(m.group("line"))
 
 bare, qualified = [], []
@@ -130,10 +127,8 @@ for f in files:
 CONTROL_FAIL = []
 ctl_bare = "the record cites engines_sources.txt:187 in prose"
 ctl_root = "the record cites engines_sources.txt (ROOT):187 in prose"
-ctl_docs = "the record cites docs/engines/engines_sources.txt:47 in prose"
 for label, text, want in (("bare", ctl_bare, "bare"),
-                          ("root", ctl_root, "root"),
-                          ("docs", ctl_docs, "docs")):
+                          ("root", ctl_root, "root")):
     m = CITE.search(text)
     if not m:
         CONTROL_FAIL.append("control %s: the classifier found no citation in %r" % (label, text))
@@ -147,8 +142,6 @@ unresolved = []
 for f, ln, cited, line, kind in qualified:
     if kind == "root":
         target = os.path.join(root, "engines_sources.txt")
-    elif kind == "docs":
-        target = os.path.join(root, "docs", "engines", "engines_sources.txt")
     else:
         target = None
     if target is None:
@@ -197,7 +190,7 @@ fi
 if [ "${n_ctl:-1}" -ne 0 ]; then
   bad p_detector "the classifier mis-classified its own synthetic control: $(printf '%s\n' "$out" | grep '^CONTROL_BAD=' | head -1 | sed 's/^CONTROL_BAD=//')"
 else
-  note p_detector "ok (a synthetic bare citation is classified bare; a synthetic (ROOT) and a synthetic docs/ citation are classified qualified)"
+  note p_detector "ok (a synthetic bare citation is classified bare; a synthetic (ROOT) citation is classified qualified)"
 fi
 
 # ---- p_no_bare: THE VERDICT ------------------------------------------------

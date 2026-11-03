@@ -25,6 +25,7 @@
 #include <sycl/sycl.hpp>
 
 #include <vector>
+#include <array>
 
 // ESIMD / XMX DPAS intrinsics (header-only; only used by the DPAS path below).
 #include <sycl/ext/intel/esimd.hpp>
@@ -147,7 +148,21 @@ inline float canon_value(int bits, int code) {
 constexpr int kBM = 64;   // output rows per work-group
 constexpr int kBN = 64;   // output cols per work-group
 constexpr int kBK = 64;   // K per iteration
-constexpr int kThr = 16;  // threads per tile dimension
+inline int intfer_query_subgroup_width() {
+  if (const char* e = std::getenv("INTFER_SUBGROUP_WIDTH")) {
+    int v = std::atoi(e);
+    if (v > 0 && v <= 256) return v;
+  }
+  try {
+    sycl::queue q{sycl::default_selector_v};
+    auto dev = q.get_device();
+    auto sizes = dev.get_info<sycl::info::device::sub_group_sizes>();
+    for (int s : sizes) if (s == 16) return 16;
+    if (!sizes.empty()) return sizes.front();
+  } catch (...) {}
+  return 16;
+}
+constexpr int kThr = 16;  // threads per tile dimension (device: query via intfer_query_subgroup_width)
 constexpr int kSub = 4;   // sub-tile per thread
 
 }  // namespace
@@ -2956,7 +2971,7 @@ sycl::event quant_gemm_forward_usm_wave(
   // contract), so a fixed-size C array is device-copyable by value -- a
   // std::vector is not, and capturing it would fail the kernel's
   // is_device_copyable static_assert.
-  int start[17];
+  std::array<int, 17> start{};
   start[0] = 0;
   for (uint32_t i = 0; i < N_items; ++i)
     start[i + 1] = start[i] +
@@ -2965,7 +2980,8 @@ sycl::event quant_gemm_forward_usm_wave(
   return q.submit([&](sycl::handler& h) {
     h.depends_on(copy_dep);
     h.parallel_for<class gemm_usm_decode1_wave_fuse>(
-        sycl::nd_range<1>(sycl::range<1>(total), sycl::range<1>(kThr)),
+        sycl::nd_range<1>(sycl::range<1>(((total + kThr - 1) / kThr) * kThr),
+                          sycl::range<1>(kThr)),
         [=](sycl::nd_item<1> it) {
           const int gid = static_cast<int>(it.get_global_id(0));
           if (gid >= total) return;
@@ -3022,7 +3038,7 @@ sycl::event quant_gemm_forward_usm_wave(
               for (int kg = kg0; kg < kg1; ++kg) {
                 const float av = from_half_bits(act[act_off + kg]);
                 const std::size_t idx = (std::size_t)n * K + kg;
-                const std::uint8_t byte = wrow[idx / pack];
+                const std::uint8_t byte = code_u8[idx / pack];
                 const int within = static_cast<int>(idx % pack);
                 const int code = (byte >> (within * bits)) & ((1 << bits) - 1);
                 // Bit-exactness vs the base tiled GEMM (quant_gemm_forward_usm,

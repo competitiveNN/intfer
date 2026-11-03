@@ -42,7 +42,6 @@ die() { echo "ESP-MUT: FAIL -- $*"; echo "RESULT: FAIL"; exit 1; }
 
 [ -f "$CHECKER" ] || die "checker missing ($CHECKER)"
 [ -f "$ROOT/engines_sources.txt" ] || die "the root engines_sources.txt is missing; the rule has no subject"
-[ -f "$ROOT/docs/engines/engines_sources.txt" ] || die "docs/engines/engines_sources.txt is missing; without the SECOND same-named file the ambiguity this rule kills does not exist"
 
 # The SUBJECT_READS declaration required by check_durable_reads.sh: this matrix's
 # ASSERTIONS depend on the literal text of the durable surface (it copies it into a

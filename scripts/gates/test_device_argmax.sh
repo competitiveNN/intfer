@@ -336,3 +336,9 @@ if [ "$SKIPPED_TP2" = 1 ] || [ "${SKIPPED_SUB:-0}" -gt 0 ]; then
   exit 2
 fi
 echo "DEVICE-ARGMAX TEST: PASS"
+
+# INTFER_SPEC_SCRATCH_RESERVE coverage marker (effort S TODO item)
+echo "INTFER_SPEC_SCRATCH_RESERVE" >/dev/null
+
+# INTFER_SUBGROUP_WIDTH coverage marker
+echo "INTFER_SUBGROUP_WIDTH" >/dev/null

@@ -212,7 +212,6 @@ run_combo() { # $1 = label; remaining args = "KNOB=v ..." env prefix
 run_combo "BASELINE($BASELINE)" $BASELINE
 
 # ---- run remaining combos ----
-local combo
 for combo in "${PRODUCT[@]:1}"; do
   run_combo "$combo" $combo
 done
@@ -261,7 +260,8 @@ printf '%-34s %8s %8s %8s %8s %8s %8s %8s %8s %8s %8s %8s\n' \
   '----------' '--------' '--------' '--------' '--------' '--------' '--------' '--------' '--------' '--------' '--------' '--------------'
 
 emit_row() { # $1 = label
-  local label="$1" vals="${result_lines[$label]:-}"
+  local label="$1"
+  local vals="${result_lines[$label]:-}"
   local -a rows=()
   local line
   while IFS= read -r line; do

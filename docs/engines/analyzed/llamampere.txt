@@ -1,0 +1,9 @@
+# llamampere.txt -- survey record
+# https://github.com/JakeATX/llamAmpere -- history of the review of this source (dated).
+# Survey 2026-11-02. Clone at /var/home/fra/dev/intfer-upstream/llamampere.
+# Path style: intfer/<repo-relative path> | upstream/<clone-relative path, the
+# clone named by the header line above> | external/<a path outside both trees> |
+# absent/<a path the author asserts does not exist>. A CITATION carries a
+# location (":line") AND a path; a bare basename is refused.
+# Verdict: CUDA/Ampere-only fork; no SYCL/Intel backend. Taken: none as code; ideas (SJ-KVaRN KV quant, adaptive MTP, prompt cache) recorded in TODO_EXTRA/TODO.
+llamampere.txt | upstream/README.md | CUDA/Ampere-only fork; no SYCL/Intel backend. Taken: none as code; ideas (SJ-KVaRN KV quant, adaptive MTP, prompt cache) recorded in TODO_EXTRA/TODO. | none | 0 | n/a | n/a | no -- recorded in REVIEWED.md

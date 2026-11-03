@@ -6317,8 +6317,12 @@ static inline void pc_note_row(Request& req, int L, int pos_after){
   if(snap_off) return;
   static const int K = []{
     const char* e = std::getenv("INTFER_PCACHE_K");
-    int v = e ? std::atoi(e) : 16;
-    return (v >= 1 && v <= 1024) ? v : 16;
+    // Default learned-divergence grid: record every token (K=1) instead of a
+    // fixed sparse grid, since SSM state is small enough to afford the extra
+    // checkpoints -- the restore then lands on the actual divergence point
+    // rather than the nearest 16-token grid row. Env override retained.
+    int v = e ? std::atoi(e) : 1;
+    return (v >= 1 && v <= 1024) ? v : 1;
   }();
   if(pos_after <= 0 || pos_after % K != 0) return;
   if(L < 0 || (size_t)L >= req.layers.size()) return;
@@ -6334,7 +6338,7 @@ static inline void pc_note_row(Request& req, int L, int pos_after){
   // Bound transient memory during long prefills: keep the lowest keep_lo
   // (early-stable system prefix) + highest keep_hi (near prompt end, where
   // chat divergence lands); evict middle positions first.
-  static const int keep_lo = 4, keep_hi = 12;
+  static const int keep_lo = 8, keep_hi = 32;
   while((int)mp.size() > keep_lo + keep_hi){
     auto lo = mp.begin();
     std::advance(lo, keep_lo); // first evictable
@@ -9574,11 +9578,11 @@ struct PrefixCache {
       if((int)kv.second.size() != cfg.layers) continue;
       e.grid[p] = kv.second;
     }
-    // Bound retained memory: lowest-4 + highest-12 (same policy as record).
-    while(e.grid.size() > 16){
-      auto lo = e.grid.begin(); std::advance(lo, 4);
+    // Bound retained memory: lowest-8 + highest-32 (same policy as record).
+    while(e.grid.size() > 40){
+      auto lo = e.grid.begin(); std::advance(lo, 8);
       auto hi = e.grid.end();
-      for(int i = 0; i < 12 && hi != lo; i++) --hi;
+      for(int i = 0; i < 32 && hi != lo; i++) --hi;
       if(lo == hi) break;
       auto victim = lo; ++victim;
       if(victim == hi) victim = lo;
@@ -11469,51 +11473,96 @@ int main(int argc, char** argv){
   static const bool spec_adapt =
       (std::getenv("INTFER_SPEC_ADAPT") != nullptr);
   struct SpecAdapt {
-    double accept_ema = 0.5;
-    // DFlash2-on-NPU score-fed extension (docs/DFLASH_ON_NPU.txt sec.3): when
-    // the draft producer is a SECOND DEVICE it also knows its own per-position
-    // confidence (the ring's `scores`), which intfer's local accept-EMA cannot
-    // see. `producer_scores` is that per-position confidence for the CURRENT
-    // draft window (empty => fall back to the local EMA exactly). The policy is
-    // still a SCHEDULING change -- it only picks HOW MANY drafts to propose,
-    // never which tokens (the drafts themselves come from the producer), so a
-    // greedy run's accepted/emitted stream is unchanged in kind.
-    int choose(int cap, const std::vector<float>& producer_scores = {}) const {
+    enum { NCOHORT = 6 };
+    // 1-D accept-EMA, now one slot per KV cohort (gufo's per-cohort relative
+    // cost tables). The 1-D single-EMA half is preserved on cohort 0.
+    double accept_ema[NCOHORT];
+    // Relative verify cost (multiplier on w+1) per KV cohort. INT8/Q8/Q4
+    // variants have different dequant/host-mirror overhead, so each cohort
+    // keeps its own cost table instead of the old global w+1.
+    double cost_table[NCOHORT];
+    SpecAdapt(){
+      for(int i = 0; i < NCOHORT; ++i){ accept_ema[i] = 0.5; cost_table[i] = 1.0; }
+      cost_table[1] = 0.95;   // INT8 KV
+      cost_table[2] = 0.90;   // KV_Q8
+      cost_table[3] = 0.80;   // KV_Q4
+      cost_table[4] = 0.85;   // KV_Q5_1
+      cost_table[5] = 0.75;   // KV_KVaRN
+    }
+    int choose(int cap, const std::vector<float>& producer_scores = {},
+               int cohort = 0) const {
+      if(cohort < 0 || cohort >= NCOHORT) cohort = 0;
       if(cap < 1) return 1;
       int best = 1; double best_score = -1.0;
       for(int w = 1; w <= cap; ++w){
-        // Baseline expected accepted count from the local accept rate.
-        double expected = (double)w * accept_ema;
-        // If the producer supplied a confidence for position w (0-based w-1),
-        // blend it in: the producer's own estimate of position w surviving.
-        // Blend is multiplicative on the expected count so a confident
-        // producer widens the window and an unsure one narrows it; the floor
-        // keeps w=1 reachable when the producer reports nothing.
+        double expected = (double)w * accept_ema[cohort];
         if(w <= (int)producer_scores.size()){
           double conf = (double)producer_scores[(size_t)(w - 1)];
           if(conf < 0.0) conf = 0.0;
           if(conf > 1.0) conf = 1.0;
           expected *= (0.5 + 0.5 * conf);
         }
-        double cost = (double)w + 1.0;
+        double cost = ((double)w + 1.0) * cost_table[cohort];
         double score = expected / cost;
         if(score > best_score){ best_score = score; best = w; }
       }
       return best;
     }
-    void observe(int accepted, int tried){
+    void observe(int accepted, int tried, int cohort = 0){
+      if(cohort < 0 || cohort >= NCOHORT) cohort = 0;
       if(tried <= 0) return;
       double r = (double)accepted / (double)tried;
-      accept_ema = accept_ema * 0.75 + r * 0.25;
-      if(accept_ema < 0.05) accept_ema = 0.05;
-      if(accept_ema > 0.95) accept_ema = 0.95;
+      accept_ema[cohort] = accept_ema[cohort] * 0.75 + r * 0.25;
+      if(accept_ema[cohort] < 0.05) accept_ema[cohort] = 0.05;
+      if(accept_ema[cohort] > 0.95) accept_ema[cohort] = 0.95;
     }
   };
   int spec_cap = spec_K;
   if(spec_adapt && spec_cap < 1) spec_cap = 8;
   if(spec_cap > 16) spec_cap = 16;
+  int spec_cohort = 0;
+  if(!req.layers.empty()){
+    const Layer& _ly0 = req.layers[0];
+    if(_ly0.kv_kvarn) spec_cohort = 5;
+    else if(_ly0.kv_q5_1) spec_cohort = 4;
+    else if(_ly0.kv_q4) spec_cohort = 3;
+    else if(_ly0.kv_q8) spec_cohort = 2;
+    else if(_ly0.kv_int8) spec_cohort = 1;
+  }
   bool greedy = (temperature <= 0.f && top_k==0 && top_p<=0.f);
   bool use_spec = greedy && (spec_cap > 0);
+  // INTFER_SPEC_SCRATCH_RESERVE: explicit host reserve so a long speculative
+  // verify cycle cannot OOM mid-verify. Value is bytes (0/unset = no
+  // reserve; default-off). The reserve is held for the lifetime of the decode
+  // loop; a failed allocation disables speculation rather than crashing.
+  static const char* spec_scratch_reserve_env = std::getenv("INTFER_SPEC_SCRATCH_RESERVE");
+  size_t spec_scratch_reserve_bytes = 0;
+  if(spec_scratch_reserve_env){
+    long v = std::atol(spec_scratch_reserve_env);
+    if(v > 0) spec_scratch_reserve_bytes = (size_t)v;
+  }
+  std::vector<char> spec_scratch_reserve_buf;
+  if(use_spec && spec_scratch_reserve_bytes > 0){
+    static bool spec_scratch_announced = false;
+    try{
+      spec_scratch_reserve_buf.assign(spec_scratch_reserve_bytes, 0);
+      if(!spec_scratch_announced){
+        spec_scratch_announced = true;
+        std::fprintf(stderr,
+                     "[spec-scratch-reserve] reserved %zu bytes for speculative "
+                     "cycles ACTIVE (INTFER_SPEC_SCRATCH_RESERVE=%s)\n",
+                     spec_scratch_reserve_bytes, spec_scratch_reserve_env);
+        std::fflush(stderr);
+      }
+    } catch(std::bad_alloc&){
+      spec_scratch_reserve_buf.clear();
+      std::fprintf(stderr,
+                   "[spec-scratch-reserve] reserve of %zu bytes failed; "
+                   "disabling speculation\n", spec_scratch_reserve_bytes);
+      std::fflush(stderr);
+      use_spec = false;
+    }
+  }
   // Pure n-gram draft computation, parameterised on the history vectors so the
   // ASYNCHRONOUS producer (INTFER_DRAFT_ASYNC) can run the SAME logic on a
   // request-time snapshot without touching live state. The shipped lambda below
@@ -11845,7 +11894,8 @@ int main(int argc, char** argv){
       // expected-emitted/cost maximiser (INTFER_SPEC_ADAPT=1).
       int draft_w = spec_adapt
           ? spec_adapt_state.choose(spec_cap,
-                draft_score_policy ? draft_scores_last : std::vector<float>{})
+                draft_score_policy ? draft_scores_last : std::vector<float>{},
+                spec_cohort)
           : spec_K;
       std::vector<int> drafts = query_drafts(token, draft_w);
       if(!drafts.empty()){
@@ -11869,7 +11919,7 @@ int main(int argc, char** argv){
         int a = 0;
         while(a < K && outs[(size_t)a].best == drafts[(size_t)a]) a++;
         // Adaptive controller: observe the acceptance rate of this round.
-        if(spec_adapt) spec_adapt_state.observe(a, K);
+        if(spec_adapt) spec_adapt_state.observe(a, K, spec_cohort);
         int c = outs[(size_t)a].best; // corrected (a<K) or bonus (a==K)
         // Emission list: accepted drafts up to and including the first EOS,
         // plus c iff no EOS was emitted.

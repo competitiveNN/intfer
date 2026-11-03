@@ -536,9 +536,8 @@ dispatch() { # $1 = label -> runs it
       # scratch /tmp tool before promotion. Text only: no GPU, model or build.
       timeout -k 30 600 bash "$SCRIPT_DIR/checks/check_engine_citations.sh"; return $? ;;
     check_engines_sources_paths.sh)
-      # TWO tracked files carry the name engines_sources.txt (root, 264 lines,
-      # nine S1 records; docs/engines/, 152 lines, zero), so a bare citation
-      # names a line that exists in one and not the other. Refuses the ambiguity.
+      # Guards bare citations to the root engines_sources.txt; the docs-side file
+      # was renamed to survey_dispositions.txt, so the two-name ambiguity is gone.
       timeout -k 30 600 bash "$SCRIPT_DIR/checks/check_engines_sources_paths.sh"; return $? ;;
     check_closing_band_rows.sh)
       # Source-level certification of scripts/closing_band.sh's classification
