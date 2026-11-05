@@ -19,7 +19,7 @@
 # on them -- a fixture that documents the defect in the shape the detector looks
 # for trips its own detector, which was MEASURED on this fixture before the
 # spelling was changed. It is hosted on a fixture-local mini-clone, so the matrix
-# runs on a box with no /var/home/fra/dev/intfer-upstream/ at all.
+# runs on a box with no /var/home/fra/dev/intfer/upstream_clones/ at all.
 #
 # BOTH POLARITIES ARE GRADED. A matrix whose only states plant defects cannot
 # distinguish a working CHECKER from one that refuses EVERYTHING. So EC-ok plants

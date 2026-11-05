@@ -1,6 +1,6 @@
 # jitllm (jitllm) -- Go JIT-kernel LLM engine; CUDA / Vulkan / Metal / ROCm / CPU
 # https://github.com/jitllm/jitllm -- history of the review of this source (dated).
-# Survey 2026-10-23, clone at /var/home/fra/dev/intfer-upstream/jitllm, read-only.
+# Survey 2026-10-23, clone at /var/home/fra/dev/intfer/upstream_clones/jitllm, read-only.
 # Path style: intfer/<repo-relative path> | upstream/<clone-relative path, the
 # clone named by the header line above> | external/<a path outside both trees> |
 # absent/<a path the author asserts does not exist>. A CITATION carries a location
@@ -47,4 +47,4 @@ intfer already ships the launch-geometry knob family (INTFER_DECODE1_WG, INTFER_
 
 ## CONCLUSION
 
-Nothing ports as code. jitllm has no SYCL/Level-Zero/oneAPI backend, so it offers no SYCL/Xe kernel and no XMX/DPAS path to adopt; its GGUF quant formats hit the DashQ INT2 weight-format wall, and its host-side paging adds a round trip rather than removing one. The one transferable insight is a DESIGN RULE intfer already mostly follows (per-device launch geometry, now shipped as the knob family) plus the narrower correction that intfer hardcodes the sub-group width instead of querying it. No code copied; every claim above re-derived by grep of /var/home/fra/dev/intfer-upstream/jitllm and, for the intfer side, of /var/home/fra/dev/intfer/src and /var/home/fra/dev/intfer/include.
+Nothing ports as code. jitllm has no SYCL/Level-Zero/oneAPI backend, so it offers no SYCL/Xe kernel and no XMX/DPAS path to adopt; its GGUF quant formats hit the DashQ INT2 weight-format wall, and its host-side paging adds a round trip rather than removing one. The one transferable insight is a DESIGN RULE intfer already mostly follows (per-device launch geometry, now shipped as the knob family) plus the narrower correction that intfer hardcodes the sub-group width instead of querying it. No code copied; every claim above re-derived by grep of /var/home/fra/dev/intfer/upstream_clones/jitllm and, for the intfer side, of /var/home/fra/dev/intfer/src and /var/home/fra/dev/intfer/include.

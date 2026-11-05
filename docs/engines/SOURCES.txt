@@ -9,6 +9,7 @@
 # mla
 
 # intel focused
+https://github.com/marfrit/arcint
 
 # moe
 

@@ -1,6 +1,6 @@
 # janas.txt -- survey record
 # https://github.com/prabanta-dev/janas -- history of the review of this source (dated).
-# Survey 2026-11-02. Clone at /var/home/fra/dev/intfer-upstream/janas.
+# Survey 2026-11-02. Clone at /var/home/fra/dev/intfer/upstream_clones/janas.
 # Path style: intfer/<repo-relative path> | upstream/<clone-relative path, the
 # clone named by the header line above> | external/<a path outside both trees> |
 # absent/<a path the author asserts does not exist>. A CITATION carries a

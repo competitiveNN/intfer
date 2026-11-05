@@ -2,7 +2,7 @@
 
 All URLs originally listed in `docs/engines/SOURCES.txt` have now been reviewed.
 Per-source detail lives in `docs/engines/analyzed/*.txt` (where a per-source file
-exists) and in the clone under `/var/home/fra/dev/intfer-upstream/`. This file is
+exists) and in the clone under `/var/home/fra/dev/intfer/upstream_clones/`. This file is
 the disposition index: one URL per line, with a note of what was taken.
 
 ## llamacpp family

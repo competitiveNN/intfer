@@ -30,7 +30,7 @@
 
 # ============================================================================
 # SURVEY 1 -- PulsarLM (github.com/cosmonomic/pulsarlm), 2026-10-21.
-# Clone: /var/home/fra/dev/intfer-upstream/pulsarlm, read-only.
+# Clone: /var/home/fra/dev/intfer/upstream_clones/pulsarlm, read-only.
 # VERDICT: 0 candidates transfer. Longer decision record: docs/engines/analyzed/pulsarlm.txt
 # (the SECOND SURVEY block appended 2026-10-21, which supersedes that file's
 # first-pass line ranges and corrects its "no speculative decoding machinery"
@@ -87,7 +87,7 @@ PulsarLM flash-decode split+combine, GQA packing into MMA rows 0..group-1 | puls
 
 # ============================================================================
 # SURVEY 2 -- gufo (github.com/gufo-org/gufo), 2026-10-21.
-# Clone: /var/home/fra/dev/intfer-upstream/gufo, read-only.
+# Clone: /var/home/fra/dev/intfer/upstream_clones/gufo, read-only.
 # VERDICT: every HIP kernel is blocked by the DashQ INT2 weight-format wall and by
 # no-P2P (gufo is single-GPU too, so it has no P2P either -- the two trees share
 # that constraint rather than solving each other's). Only HOST-SIDE SCHEDULING

@@ -3847,7 +3847,7 @@ record an upstream survey was refused on the grounds that `grep -rn strata` over
 now living under docs/engines/) and a
 cross-reference (docs/FORK_B580_SUMMARY.md:542). The conclusion written into the
 permanent record was "NO Strata survey exists in this repo's record." The upstream
-clones live in a SIBLING directory, /var/home/fra/dev/intfer-upstream/ (Arcaine,
+clones live in a SIBLING directory, /var/home/fra/dev/intfer/upstream_clones/ (Arcaine,
 beellama.cpp, GRIMOIRE, gufo, jitllm, pulsarlm, Strata), which a repo-scoped grep
 cannot reach. The refusal then annotated the source-record file `UNSURVEYED` and kept
 an already-surveyed source in the unsurveyed list — the record was INVERTED, not
@@ -3875,7 +3875,7 @@ world. Before recording "X is absent":
      local memory that is at least `local_accessor`, `group_local_memory_for_overwrite`,
      `slm_init`, and the `__local` / `LMEM` spellings;
   2. before recording "no artifact exists", name the directories the grep did NOT
-     cover, and grep the upstream-clone sibling (/var/home/fra/dev/intfer-upstream/)
+     cover, and grep the upstream-clone sibling (/var/home/fra/dev/intfer/upstream_clones/)
      as well as the repo;
   3. re-read the cited lines before any characterization enters a permanent record
      file. A characterization that was never read from source is a TRANSCRIPTION, and

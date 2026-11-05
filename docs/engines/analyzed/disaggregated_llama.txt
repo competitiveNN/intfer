@@ -1,7 +1,7 @@
 # IST-DASLab/disaggregated-llama.cpp -- survey record
 # https://github.com/IST-DASLab/disaggregated-llama.cpp.git -- history of the review of this source (dated).
 # Survey 2026-11-01. NO CLONE AVAILABLE on this box (no directory under
-# /var/home/fra/dev/intfer-upstream or /var/home/fra/dev/models), so the
+# /var/home/fra/dev/intfer/upstream_clones or /var/home/fra/dev/models), so the
 # source was not read and no perf idea was extracted. Declined as UNREACHABLE:
 # an engine survey that cannot read the source cannot certify a port.
 # Path style: intfer/<repo-relative path> | upstream/<clone-relative path, the

@@ -1,6 +1,6 @@
 # gufo (gufo-org) -- single-GPU HIP/ROCm LLM engine (Flash-Next / qwen3.8 models)
 # https://github.com/gufo-org/gufo -- history of the review of this source (dated).
-# Survey 2026-10-21, clone at /var/home/fra/dev/intfer-upstream/gufo, read-only.
+# Survey 2026-10-21, clone at /var/home/fra/dev/intfer/upstream_clones/gufo, read-only.
 # Path style: intfer/<repo-relative path> | upstream/<clone-relative path, the
 # clone named by the "clone at ..." line above> | external/<a path outside both
 # trees> | absent/<a path the author asserts does not exist>. A CITATION carries

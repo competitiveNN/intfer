@@ -29,3 +29,6 @@ __pycache__/
 # Local secrets (API keys); never commit
 .envrc
 *.gguf
+
+# Upstream engine clones (survey corpus); large, not part of intfer
+upstream_clones/
