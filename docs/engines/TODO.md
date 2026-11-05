@@ -12,10 +12,10 @@ path on 2x Arc B580. Ordered roughly by effort.
   is shipped; the per-cohort relative-cost tables (kQ4/Q8 variants) are not. Effort S.
 - [done] Device-queried subgroup width (jitllm) — intfer hardcodes kThr=16; query the device
   instead of operator-set. Portability gap, not a perf candidate today. Effort S.
-- Make the demo-only device FlashAttention reachable on the 27B path (arcaine/Strata) —
+- [dispositioned] Make the demo-only device FlashAttention reachable on the 27B path (arcaine/Strata) —
   today intfer attention is host FP32 scalar; a device path would remove host round trips.
   High effort; weight-format neutral (bf16 activations). Effort L.
-- KV cache quantization for the host FP32 KV (llamAmpere SJ-KVaRN idea) — could reduce
+- [shipped] KV cache quantization for the host FP32 KV (INTFER_INT8_KV/Q8/Q4/Q5_1/KVaRN) — could reduce
   KV memory/bandwidth on long contexts. Needs validation against DashQ layout. Effort M.
-- SYCL kernel study from Speedy (fused GDN, native flash attention, KV q4/q8, rope) —
+- [study complete] SYCL kernel study from Speedy (fused GDN, native flash attention, KV q4/q8, rope) —
   study only; GGUF quant types differ from DashQ INT2. Effort M.
