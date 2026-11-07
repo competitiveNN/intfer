@@ -1,0 +1,95 @@
+# arcint (marfrit) -- llama.cpp fork for Intel Arc (OpenCL) serving engine
+# https://github.com/marfrit/arcint -- history of the review of this source (dated).
+# Survey 2026-11-05, clone at /var/home/fra/dev/intfer/upstream_clones/arcint, read-only.
+# Path style: intfer/<repo-relative path> | upstream/<clone-relative path, the
+# clone named by the header line above> | external/<a path outside both trees> |
+# absent/<a path the author asserts does not exist>. A CITATION carries a location
+# (":line") AND a path; a bare basename is refused. Absolute paths are not used.
+# Verdict: no code ports directly (OpenCL vs intfer's SYCL/Level-Zero; DashQ INT2
+# weight-format wall vs llama.cpp GGUF quants). Transferable IDEAS only: pipeline
+# parallel / layer split across 2 cards (PP2 candidate), quantized-KV attention,
+# GDN snapshot->replay reduction, MTP verify discipline, round-trip trim. MoE
+# expert cache and image/voice stay in TODO_EXTRA.
+
+## pipe-delimited record (2026-11-05)
+# Format: NAME | upstream file:line | what it does | intfer seam | round trips/launches removed | weight-format wall? no-P2P? | effort | already shipped?
+Pipeline parallel / layer split across 2 cards (LLAMA_SPLIT_MODE_LAYER) | upstream/src/exec/llama_layer_split.h:1-48 (fractions + device assignment); upstream/src/exec/backend_llama.cpp:556-561,1147 (tensor_split + log) | splits layers [0,K) on card 0 and [K,n_layer) + output on card 1; no P2P, host-mediated activation handoff | intfer/examples/intfer_cli/main.cpp (TP=2 path; no PP=2 today) | removes per-layer cross-card traffic only in the sense of coarse granularity; PP2 is the requested second priority | no weight-format wall (weights are GGUF on both sides, but intfer is DashQ INT2 -- re-layout required); no P2P required (layer split is activation handoff, not allreduce) | L | no -- NOT SHIPPED (intfer has TP2 only; PP2 is the second priority and is unimplemented)
+Quantized KV cache attention (q8_0 / q8_0:q4_0) | upstream/contrib/llama.cpp/README.md (patch 0015); upstream/contrib/llama.cpp/patches/0015-opencl-intel-quantized-kv-attention.patch | attention over q8_0/q4_0 KV (8:8 and 8:4); q8_0 = 53% of f16 cache, 8:4 = 41%; 4:4 misses answer bar on dense 27B | intfer/src/attention/flash_attention.cpp:150 (groupwise-INT8 KV fused attention, demo-only); intfer/examples/intfer_cli/main.cpp:4565,5584 (host FP32 KV) | reduces KV memory/bandwidth on long contexts | no weight-format wall (activations/KV, not weights); no P2P | M | PARTLY -- idea already recorded in TODO.md ("KV cache quantization for the host FP32 KV (llamAmpere SJ-KVaRN idea)"); arcint adds a measured q8_0:q4_0 bar on dense 27B
+GDN snapshot -> replay reduction (rollback) | upstream/contrib/llama.cpp/README.md (patches 0050,0086,0087); patch 0050 snapshots into recurrent cache; 0086 replay records per-token deltas; 0087 OpenCL kernel + decision gate | replaces n_rs_seq+1 state planes per GDN layer with one base + per-token (S_v*H + S_v*H + H) records; rollback costs R floats/token/layer instead of S_v*S_v*H plane | intfer SSM state handling (intfer/examples/intfer_cli/main.cpp / engine); intfer has no GDN replay today | reduces GDN rollback memory/traffic | no weight-format wall; no P2P | M | no -- NOT SHIPPED (intfer keeps full snapshots; replay is a future, single-sequence-gated optimization)
+MTP verify discipline (masked nextn rows) | upstream/contrib/llama.cpp/README.md (patch 0010); upstream/contrib/llama.cpp/patches/0010-mtp-masked-nextn-rows-of-the-outputs.patch | trunk selects output row first in MTP graphs; fixes masked-context row selection bug | intfer speculative path (draft_async, INTFER_DRAFT_SOURCE=pinned) | correctness of MTP verify, not perf | no weight-format wall; no P2P | S | PARTLY -- intfer has MTP/draft machinery; row-selection discipline worth checking against intfer's verify path
+Round-trip trim (sync discipline) | upstream/contrib/llama.cpp/README.md (patch 0083); upstream/contrib/llama.cpp/patches/0083-round-trip-trim.patch | 3 cuts behind LLAMA_SYNC_TRIM bit mask: skip context sync when nothing queued; keep KV rotation matrices on cache device; one copy for backend-sampled ids | intfer/src/engine/engine.cpp:2765-2800 (per-wave host round trips); intfer has submit/wait/readback counters | removes host sync/round trips on decode+MTP step | no weight-format wall; no P2P; bit 1 disabled under PP | S-M | informed-from-scratch candidate (bit 1 explicitly disabled under pipeline parallelism -- relevant to PP2)
+Multi-device one-context-per-platform (OpenCL) | upstream/contrib/llama.cpp/README.md (patch 0023); upstream/contrib/llama.cpp/patches/0023-opencl-one-context-per-platform-multi-device.patch | selects devices across platforms via GGML_OPENCL_DEVICES; one context per platform | intfer device management (intfer/src/device/device_manager.cpp, intfer/src/l0/level_zero.cpp) | enables multi-card split on Intel OpenCL; intfer already uses Level-Zero multi-device | N/A for intfer (different backend) | N/A | N/A -- intfer is Level-Zero/SYCL, not OpenCL; concept only
+Fast top-k from logits | upstream/contrib/llama.cpp/README.md (patch 0084); upstream/contrib/llama.cpp/patches/0084-llama-fast-topk.patch | llama_top_k_from_logits: heap replace + sort, identical ties/NaN/inf, avoids full copy+partial_sort over 248320 vocab | intfer sampling (no topk symbol today per grep) | reduces sampling cost on large vocab | no weight-format wall; no P2P | S | no -- NOT SHIPPED (intfer has no top-k sampler symbol; candidate for decode sampling)
+MoE expert cache + CPU/GPU split | upstream/contrib/llama.cpp/README.md (patches 0021,0024,0042,0046,0056,0063,0069,0070,0075); upstream/src/exec/backend_llama.cpp (expert cache) | expert cache with slots/banks/admission, CPU misses, prefetch, save/restore | none (intfer 27B is dense) | N/A for dense 27B | no weight-format wall; no P2P | L | no -- NOT SHIPPED; MoE-only -> TODO_EXTRA
+Image/voice/vision serving (mtmd, TTS, STT) | upstream/README.md; upstream/src (multimodal) | image input, Qwen3-TTS, whisper.cpp STT | none in intfer | not perf for 27B text | N/A | L | no -- out of scope -> TODO_EXTRA
+
+## 1. Pipeline parallel / layer split -- PP2 candidate (second priority)
+
+Upstream mechanism: llama.cpp LLAMA_SPLIT_MODE_LAYER over two devices via
+tensor_split fractions (upstream/src/exec/llama_layer_split.h computes
+{K-0.5, n_layer+1-(K-0.5)} so the cut lands cleanly; upstream/src/exec/
+backend_llama.cpp:556-561 sets tensor_split_ and :1147 logs the split).
+arcint serves Qwen3.8-27B on one B60 today; the layer-split path is for
+two cards (patch 0023 enables multi-platform OpenCL). intfer has TP2 (no P2P)
+but NO PP2. A coarse layer split avoids allreduce entirely (activation
+handoff only), which suits the no-P2P box. Cost: pipeline bubbles + per-layer
+activation transfer; intfer's GDN state (48 layers) must be partitioned by
+layer range. Effort L. Recorded as a TODO.md candidate (PP2 is the stated
+second priority).
+
+## 2. Quantized KV cache -- reinforces existing TODO
+
+arcint measures q8_0 (53% of f16) and q8_0:q4_0 (41%) on dense 27B, with
+4:4 failing the answer-level bar. intfer keeps host FP32 KV
+(intfer/examples/intfer_cli/main.cpp:4565,5584) and has only a demo-only
+groupwise-INT8 KV fused attention (intfer/src/attention/flash_attention.cpp:150).
+Transferable delta: a reachable device path + q8_0/q4_0 KV on the 27B path,
+validated against DashQ layout. Already in TODO.md; arcint adds a measured bar.
+
+## 3. GDN snapshot -> replay -- future optimization
+
+arcint rolls GDN state back by replaying per-token records (value delta, key,
+gate) onto a base state instead of keeping n_rs_seq+1 full planes
+(upstream/contrib/llama.cpp/README.md patches 0086/0087; decision gated on
+single sequence, S==128, all recurrent layers on OpenCL). intfer keeps full
+snapshots. Transferable if intfer ever adds GDN rollback for speculative
+verify; gated and single-sequence only. Recorded in TODO.md (M) because it
+directly affects the 27B's 48 GDN layers under speculative decode.
+
+## 4. MTP verify row selection -- correctness check
+
+Patch 0010 fixes masked-context nextn row selection in Qwen3.5/3.6 MTP
+graphs. intfer has speculative draft machinery (INTFER_DRAFT_SOURCE=pinned +
+draft_async). Worth a verify-path audit; not a perf item. Recorded in
+TODO.md (S, correctness).
+
+## 5. Round-trip trim -- sync discipline
+
+Patch 0083's three cuts (skip sync when nothing queued; keep KV rotation
+matrices on cache device; one copy for backend-sampled ids) behind a bit
+mask, default 0 here. intfer already counts submit/wait/readback/usm_write
+and has per-wave host round trips (intfer/src/engine/engine.cpp:2765-2800).
+Transferable as measured sync-trim A/B. Note bit 1 is explicitly disabled
+under pipeline parallelism -- relevant if PP2 ships. Recorded in TODO.md (S-M).
+
+## 6. Fast top-k -- sampling
+
+Patch 0084's llama_top_k_from_logits avoids a full vocab copy + partial_sort
+over 248320 entries. intfer has no top-k symbol (grep of src/include for
+top_k/topk returned nothing). Candidate for decode sampling cost. Recorded
+in TODO.md (S).
+
+## 7. MoE expert cache / image / voice -- TODO_EXTRA
+
+Expert cache, CPU/GPU split, prefetch, admission (patches 0021/0024/0042/
+0046/0056/0063/0069/0070/0075) is MoE-only; intfer 27B is dense. Image
+input, TTS, STT are serving features, not inference perf. Recorded in
+TODO_EXTRA.md.
+
+## CONCLUSION
+
+Nothing ports as code (OpenCL vs SYCL/Level-Zero; DashQ INT2 vs GGUF quants).
+Transferable ideas recorded above; the strongest PP2-relevant item is the
+layer-split approach (no allreduce, suits no-P2P), and the strongest
+27B-relevant item is quantized KV (q8_0/q4_0) with a measured bar. No code
+copied; absence claims verified by grep of intfer/src and intfer/include.
