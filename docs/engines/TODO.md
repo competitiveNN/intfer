@@ -19,3 +19,19 @@ path on 2x Arc B580. Ordered roughly by effort.
   KV memory/bandwidth on long contexts. Needs validation against DashQ layout. Effort M.
 - [study complete] SYCL kernel study from Speedy (fused GDN, native flash attention, KV q4/q8, rope) —
   study only; GGUF quant types differ from DashQ INT2. Effort M.
+
+- Pipeline parallel 2 via coarse layer split (arcint LLAMA_SPLIT_MODE_LAYER) — no allreduce,
+  activation handoff only; suits the no-P2P 2xB580 box; second priority after TP2. Partition the
+  48 GDN layers by range. Effort L. Seam: examples/intfer_cli/main.cpp (PP path absent today);
+  upstream/src/exec/llama_layer_split.h + backend_llama.cpp:556-561,1147.
+- GDN rollback by replay instead of full state snapshots (arcint patches 0086/0087) — per-token
+  value-delta/key/gate records onto a base state; single-sequence gated, S==128. Reduces GDN
+  rollback memory/traffic under speculative verify. Effort M.
+- MTP verify row-selection audit (arcint patch 0010) — masked-context nextn row selection
+  discipline; correctness check against intfer's verify path, not perf. Effort S.
+- Round-trip trim / sync discipline A/B (arcint patch 0083) — skip sync when nothing queued,
+  keep KV rotation matrices on cache device, one copy for backend-sampled ids; bit 1 disabled
+  under PP. Effort S-M. Seam: src/engine/engine.cpp:2765-2800.
+- Fast top-k from logits (arcint patch 0084) — heap replace + sort, avoids full vocab copy +
+  partial_sort over 248320 entries; ties/NaN/inf identical. intfer has no top-k symbol today.
+  Effort S.
