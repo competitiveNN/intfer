@@ -235,6 +235,38 @@ class Engine {
     std::vector<float> out; run_linear_tp(tensor_index, x, out); return out;
   }
 
+  // --- Pipeline Parallel (PP) handoff for 2x B580 ---------------------------
+  // The pipeline parallel path splits layers across devices (e.g., layers 0..L-1
+  // on device 0, layers L..end on device 1). At each PP boundary, the
+  // activation must be transferred from the producer device to the consumer
+  // device. Since there is no P2P on B580, the transfer goes through host
+  // pinned USM staging buffers with async double-buffering: two event chains
+  // (ping-pong) allow the producer to write to one buffer while the consumer
+  // reads from the other, overlapped with compute.
+  //
+  // pp_handoff_stage:
+  //   stage     - the PP stage index (0 = device 0 -> device 1 boundary)
+  //   src_dev   - source device index (producer)
+  //   dst_dev   - destination device index (consumer)
+  //   act       - input activation on src_dev (M*K FP16)
+  //   out       - output buffer on dst_dev (M*K FP16), pre-allocated
+  //   dep       - event to chain after (producer kernel completion)
+  // Returns the event signaling completion of the handoff on dst_dev.
+  sycl::event pp_handoff_stage(int stage, int src_dev, int dst_dev,
+                               const std::uint16_t* act,
+                               std::uint16_t* out,
+                               uint32_t M, uint32_t K,
+                               const sycl::event& dep = {});
+
+  // Configure pinned USM staging for PP boundary crossings.
+  // Call once after Engine construction before first pp_handoff_stage.
+  // num_stages: number of PP boundaries (e.g., 1 for 2-device split)
+  // max_M, max_K: maximum activation dimensions to size the staging buffers.
+  void setup_pp_staging(int num_stages, uint32_t max_M, uint32_t max_K);
+
+  // Check if PP staging is configured.
+  bool pp_staging_ready() const;
+
   // --- Layer-wise VRAM streaming (27B on 12GB GPUs) -------------------------
   // The full-model shard cache (~23GB for 27B) exceeds B580 VRAM. Call
   // begin_layer(L) when the caller advances to layer L: it frees every built
@@ -559,6 +591,42 @@ class Engine {
   std::vector<int> layer_of_;
   bool pinned_ = false;
   bool skip_host_cache_ = false;
+
+  // --- Pipeline Parallel (PP) staging ----------------------------------------
+  // Pinned USM staging ring for async double-buffered handoff between PP stages.
+  // Two slots (ping/pong) per stage, each with its own event chain for true
+  // async overlap: producer writes to slot A while consumer reads from slot B.
+  struct PpStagingSlot {
+    // Pinned host memory (page-locked) for zero-copy device<->host transfers.
+    // Allocated via sycl::malloc_host (or zeMemAllocHost with ZE_HOST_MEM_ALLOC_FLAG_BIAS_UNCACHED).
+    std::uint16_t* host_ptr = nullptr;
+    // Device-side USM buffers (one per device for the stage).
+    std::vector<std::uint16_t*> dev_ptrs;  // [device]
+    // Events for the two event chains (ping/pong).
+    // Chain 0: producer writes -> device memcpy -> consumer reads
+    // Chain 1: producer writes -> device memcpy -> consumer reads
+    // They alternate to achieve double-buffering.
+    std::array<sycl::event, 2> chain_events{};
+    // Current active chain (0 or 1).
+    int active_chain = 0;
+    // Buffer size in elements (M*K).
+    size_t capacity = 0;
+    bool allocated = false;
+  };
+  struct PpStage {
+    // Two slots for double-buffering (ping/pong).
+    std::array<PpStagingSlot, 2> slots;
+    // Stage index.
+    int index = -1;
+    // Source and destination devices.
+    int src_dev = -1;
+    int dst_dev = -1;
+    bool configured = false;
+  };
+  std::vector<PpStage> pp_stages_;
+  int pp_num_stages_ = 0;
+  uint32_t pp_max_M_ = 0;
+  uint32_t pp_max_K_ = 0;
 };
 
 

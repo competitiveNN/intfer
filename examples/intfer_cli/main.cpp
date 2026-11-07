@@ -10509,6 +10509,15 @@ static void usage(const char* p){
 int main(int argc, char** argv){
   std::signal(SIGSEGV, segv_handler);
   std::signal(SIGABRT, segv_handler);
+  // ---- Optimal launch geometry for 2x Intel Arc Pro B580
+  // INTFER_DECODE1_WG=64: wider work-groups fill 20 Xe cores / 256 EUs
+  // INTFER_LA_CONV_PREP_WG=16: optimal for conv-prep parallel launch
+  if (!std::getenv("INTFER_DECODE1_WG")) {
+    setenv("INTFER_DECODE1_WG", "64", 0);
+  }
+  if (!std::getenv("INTFER_LA_CONV_PREP_WG")) {
+    setenv("INTFER_LA_CONV_PREP_WG", "16", 0);
+  }
   // ---- Arg parse
   std::string intfer_path, st_path, prompt_file;
   std::vector<std::string> prompts; // repeatable -p (Stage 3.2 scheduler)

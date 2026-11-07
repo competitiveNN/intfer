@@ -4056,6 +4056,161 @@ bool Engine::load_language_weights(const std::string& safetensors_path) {
   return true;
 }
 
+// --- Pipeline Parallel (PP) staging implementation --------------------------
+// Pinned USM staging with async double-buffering for PP boundary crossings.
+// Two event chains (ping/pong) allow true async overlap: producer writes to
+// one buffer while consumer reads from the other, both chained on their own
+// event sequences.
+
+void Engine::setup_pp_staging(int num_stages, uint32_t max_M, uint32_t max_K) {
+  if (num_stages <= 0 || max_M == 0 || max_K == 0) {
+    std::cerr << "Engine: invalid PP staging params (stages=" << num_stages
+              << " M=" << max_M << " K=" << max_K << ")\n";
+    return;
+  }
+  if (devices_.size() < 2) {
+    std::cerr << "Engine: PP staging requires at least 2 devices, have "
+              << devices_.size() << "\n";
+    return;
+  }
+  pp_num_stages_ = num_stages;
+  pp_max_M_ = max_M;
+  pp_max_K_ = max_K;
+  pp_stages_.clear();
+  pp_stages_.resize(num_stages);
+  size_t capacity = static_cast<size_t>(max_M) * max_K;
+  for (int s = 0; s < num_stages; ++s) {
+    auto& stage = pp_stages_[s];
+    stage.index = s;
+    stage.src_dev = 0;  // Default: device 0 -> device 1
+    stage.dst_dev = 1;
+    stage.configured = true;
+    for (int slot = 0; slot < 2; ++slot) {
+      auto& st = stage.slots[slot];
+      st.capacity = capacity;
+      st.dev_ptrs.resize(devices_.size());
+      // Allocate pinned host memory for zero-copy staging.
+      // Use sycl::malloc_host which allocates page-locked (pinned) memory.
+      st.host_ptr = static_cast<std::uint16_t*>(
+          sycl::malloc_host(capacity * sizeof(std::uint16_t), devices_[0].queue.get_context()));
+      if (!st.host_ptr) {
+        std::cerr << "Engine: failed to allocate pinned host memory for PP stage "
+                  << s << " slot " << slot << "\n";
+        stage.configured = false;
+        break;
+      }
+      // Allocate device USM buffers on each device.
+      for (size_t d = 0; d < devices_.size(); ++d) {
+        st.dev_ptrs[d] = static_cast<std::uint16_t*>(
+            sycl::malloc_device(capacity * sizeof(std::uint16_t), devices_[d].queue));
+        if (!st.dev_ptrs[d]) {
+          std::cerr << "Engine: failed to allocate device USM for PP stage "
+                    << s << " slot " << slot << " device " << d << "\n";
+          stage.configured = false;
+          break;
+        }
+      }
+      if (stage.configured) {
+        st.allocated = true;
+        st.chain_events[0] = sycl::event{};
+        st.chain_events[1] = sycl::event{};
+        st.active_chain = 0;
+      }
+    }
+  }
+  std::fprintf(stderr,
+               "[pp-staging] configured: stages=%d M_max=%u K_max=%u "
+               "capacity=%zu elements (%.2f MB per slot) pinned=host\n",
+               num_stages, max_M, max_K, capacity,
+               capacity * sizeof(std::uint16_t) / (1024.0 * 1024.0));
+  std::fflush(stderr);
+}
+
+bool Engine::pp_staging_ready() const {
+  if (pp_stages_.empty()) return false;
+  for (const auto& stage : pp_stages_) {
+    if (!stage.configured) return false;
+    for (int slot = 0; slot < 2; ++slot) {
+      if (!stage.slots[slot].allocated) return false;
+    }
+  }
+  return true;
+}
+
+sycl::event Engine::pp_handoff_stage(int stage, int src_dev, int dst_dev,
+                                     const std::uint16_t* act,
+                                     std::uint16_t* out,
+                                     uint32_t M, uint32_t K,
+                                     const sycl::event& dep) {
+  if (stage < 0 || stage >= pp_num_stages_) {
+    std::cerr << "Engine: invalid PP stage " << stage << " (max " << pp_num_stages_ - 1 << ")\n";
+    return sycl::event{};
+  }
+  if (!pp_staging_ready()) {
+    std::cerr << "Engine: PP staging not configured, call setup_pp_staging() first\n";
+    return sycl::event{};
+  }
+  auto& pp_stage = pp_stages_[stage];
+  if (src_dev != pp_stage.src_dev || dst_dev != pp_stage.dst_dev) {
+    std::cerr << "Engine: PP stage " << stage << " device mismatch "
+              << "(expected src=" << pp_stage.src_dev << " dst=" << pp_stage.dst_dev
+              << ", got src=" << src_dev << " dst=" << dst_dev << ")\n";
+    return sycl::event{};
+  }
+  size_t elements = static_cast<size_t>(M) * K;
+  if (elements > pp_stage.slots[0].capacity) {
+    std::cerr << "Engine: PP stage " << stage << " capacity exceeded "
+              << "(need " << elements << " elements, have "
+              << pp_stage.slots[0].capacity << ")\n";
+    return sycl::event{};
+  }
+
+  // Double-buffering: alternate between two slots (ping/pong).
+  // Each slot has its own event chain for true async overlap.
+  int chain = pp_stage.slots[0].active_chain;
+  auto& slot = pp_stage.slots[chain];
+  auto& next_slot = pp_stage.slots[1 - chain];
+
+  sycl::queue& src_q = devices_[src_dev].queue;
+  sycl::queue& dst_q = devices_[dst_dev].queue;
+
+  // Chain the handoff on the producer's completion event.
+  // Step 1: Copy from producer's device buffer (act) to pinned host staging.
+  // Step 2: Copy from pinned host staging to consumer's device buffer (out).
+  // Both steps use the same event chain for proper ordering.
+
+  // Submit host->device copy (pinned host -> dst_dev USM) on the dst queue.
+  // This is chained after the src->host copy which is chained after dep.
+  sycl::event h2d_event;
+  {
+    // Copy act (on src_dev) -> pinned host staging (slot.host_ptr)
+    sycl::event d2h_event = src_q.memcpy(slot.host_ptr, act,
+                                         elements * sizeof(std::uint16_t), dep);
+    // Copy pinned host staging -> out (on dst_dev)
+    h2d_event = dst_q.memcpy(out, slot.host_ptr,
+                             elements * sizeof(std::uint16_t), d2h_event);
+  }
+
+  // Update the event chain for this slot.
+  slot.chain_events[chain] = h2d_event;
+
+  // Switch to the other slot for the next handoff (ping-pong).
+  pp_stage.slots[0].active_chain = 1 - chain;
+  pp_stage.slots[1].active_chain = 1 - chain;
+
+  // Optional: log first few handoffs for debugging.
+  static thread_local int handoff_count = 0;
+  if (handoff_count++ < 4) {
+    std::fprintf(stderr,
+                 "[pp-handoff] stage=%d chain=%d M=%u K=%u elements=%zu "
+                 "src_dev=%d dst_dev=%d\n",
+                 stage, chain, M, K, elements, src_dev, dst_dev);
+    std::fflush(stderr);
+  }
+
+  return h2d_event;
+}
+
 }  // namespace intfer
 
 
