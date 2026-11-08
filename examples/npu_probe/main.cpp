@@ -22,8 +22,8 @@
 namespace {
 const char* kLibCandidates[] = {
     "/run/host/usr/lib64/libopenvino_c.so",
-    "/run/host/usr/lib64/libopenvino_c.so.2510",
-    "/run/host/usr/lib64/libopenvino_c.so.2025.1.0",
+    "/run/host/usr/lib64/libopenvino_c.so.2600",
+    "/run/host/usr/lib64/libopenvino_c.so.2026.0.0",
     "libopenvino_c.so",
     nullptr
 };
@@ -31,11 +31,11 @@ const char* kLibCandidates[] = {
 void* open_lib() {
     void* t = dlopen("/run/host/usr/lib64/libtbb.so.12", RTLD_NOW | RTLD_GLOBAL);
     (void)t;
-    void* b = dlopen("/run/host/usr/lib64/libopenvino.so.2025.1.0", RTLD_NOW | RTLD_GLOBAL);
+    void* b = dlopen("/run/host/usr/lib64/libopenvino.so.2026.0.0", RTLD_NOW | RTLD_GLOBAL);
     fprintf(stderr, "tbb=%p base=%p err=%s\n", t, b, dlerror());
-    dlopen("/run/host/usr/lib64/openvino-2025.1.0/libopenvino_intel_npu_plugin.so",
+    dlopen("/run/host/usr/lib64/openvino-2026.0.0/libopenvino_intel_npu_plugin.so",
            RTLD_NOW | RTLD_GLOBAL);
-    void* p = dlopen("/run/host/usr/lib64/libopenvino_c.so.2025.1.0", RTLD_NOW | RTLD_LOCAL);
+    void* p = dlopen("/run/host/usr/lib64/libopenvino_c.so.2026.0.0", RTLD_NOW | RTLD_LOCAL);
     (void)p;
     if (p) return p;
     fprintf(stderr, "fallback path err: %s\n", dlerror());
@@ -74,7 +74,7 @@ int main() {
     return 0;
 #else
     setenv("LD_LIBRARY_PATH",
-           "/run/host/usr/lib64:/run/host/usr/lib64/openvino-2025.1.0:"
+           "/run/host/usr/lib64:/run/host/usr/lib64/openvino-2026.0.0:"
            "/run/host/usr/local/lib", 0);
 
     char line[256]{};

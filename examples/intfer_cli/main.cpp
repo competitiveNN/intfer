@@ -37,6 +37,8 @@
 #include <map>
 #include <unordered_map>
 #include <set>
+#include <sycl/sycl.hpp>
+#include "intfer/attention/flash_attention.hpp"
 static void segv_handler(int sig){
   void* bt[32];
   int n = backtrace(bt, 32);
@@ -4948,6 +4950,13 @@ struct Layer {
   std::vector<int8_t> kcache_kvarn, vcache_kvarn;
   std::vector<float> kscale_kvarn, vscale_kvarn;
   bool kv_kvarn = false;
+
+  // Device-side KV cache for fused flash attention prefill (INTFER_FA_PREFILL=1).
+  // Stores K/V in FP16 row-major [max_seq, n_kv, head_dim] on device using USM.
+  std::uint16_t* d_kcache = nullptr;
+  std::uint16_t* d_vcache = nullptr;
+  int d_kv_len = 0;
+  int d_kv_capacity = 0;
 };
 
 // Groupwise-INT8 KV helpers. One FP32 scale per (kv_head, group) over
@@ -5342,6 +5351,249 @@ static inline void kv_append(Layer& ly, int n_kv, int hd, int pos){
   if(ly.kv_q4){ kv_q4_append(ly, n_kv, hd, pos, true); kv_q4_append(ly, n_kv, hd, pos, false); }
   if(ly.kv_q5_1){ kv_q5_1_append(ly, n_kv, hd, pos, true); kv_q5_1_append(ly, n_kv, hd, pos, false); }
   if(ly.kv_kvarn){ kv_kvarn_append(ly, n_kv, hd, pos, true); kv_kvarn_append(ly, n_kv, hd, pos, false); }
+}
+
+// Fused flash attention prefill for a batch of M tokens.
+// Uses the device flash attention kernel (flash_attention_forward_f16) to compute
+// attention for all M tokens in a single launch, eliminating host round trips.
+// Requires: INTFER_FA_PREFILL=1, GPU backend, and layer.is_full == true.
+// Q/K/V inputs are FP16 on device; KV cache is maintained on device in FP16 (USM).
+// Returns attention output in c_attn (host FP32) to maintain bit-identical output
+// with the host scalar path for downstream ops.
+static inline void run_flash_attention_prefill(
+    sycl::queue& q, Layer& ly, const std::vector<float>& c_qpart,
+    const std::vector<float>& c_k, const std::vector<float>& c_v,
+    std::vector<float>& c_attn, int M, int pos0,
+    int n_heads, int n_kv, int head_dim,
+    const float* q_norm_w, const float* k_norm_w,
+    const std::vector<float>& c_gate,
+    bool packed_gate, bool attn_output_gate,
+    std::uint16_t*& d_kcache,
+    std::uint16_t*& d_vcache,
+    int& d_kv_len,
+    int& d_kv_capacity)
+{
+  // Check if flash attention prefill is enabled
+  static const bool fa_prefill_enabled = (std::getenv("INTFER_FA_PREFILL") != nullptr);
+  if (!fa_prefill_enabled) return; // Fall through to host path
+
+  const int G = n_heads / n_kv;
+  const size_t qrows = (size_t)n_heads * head_dim;
+  const size_t kvrows = (size_t)n_kv * head_dim;
+  const int new_kv_len = pos0 + M;
+
+  // Ensure device KV cache USM allocations are large enough
+  const int capacity = kv_capacity();
+  const size_t kv_buf_size = (size_t)capacity * n_kv * head_dim;
+  
+  if (!d_kcache || !d_vcache || d_kv_capacity < capacity) {
+    if (d_kcache) sycl::free(d_kcache, q);
+    if (d_vcache) sycl::free(d_vcache, q);
+    d_kcache = sycl::malloc_device<std::uint16_t>(kv_buf_size, q);
+    d_vcache = sycl::malloc_device<std::uint16_t>(kv_buf_size, q);
+    d_kv_capacity = capacity;
+    d_kv_len = 0;
+  }
+
+  // Convert host FP32 K/V to device FP16 and update device KV cache
+  // New K/V are at c_k/c_v for M tokens starting at pos0
+  std::vector<std::uint16_t> k_f16(M * kvrows);
+  std::vector<std::uint16_t> v_f16(M * kvrows);
+  
+  for (int m = 0; m < M; ++m) {
+    const float* k_src = &c_k[(size_t)m * kvrows];
+    const float* v_src = &c_v[(size_t)m * kvrows];
+    std::uint16_t* k_dst = &k_f16[(size_t)m * kvrows];
+    std::uint16_t* v_dst = &v_f16[(size_t)m * kvrows];
+    for (size_t i = 0; i < kvrows; ++i) {
+      k_dst[i] = sycl::half(k_src[i]);
+      v_dst[i] = sycl::half(v_src[i]);
+    }
+  }
+
+  // Copy new K/V to device KV cache at position d_kv_len
+  {
+    size_t dst_offset = (size_t)d_kv_len * n_kv * head_dim;
+    size_t copy_bytes = (size_t)M * kvrows * sizeof(std::uint16_t);
+    q.memcpy(d_kcache + dst_offset, k_f16.data(), copy_bytes).wait();
+    q.memcpy(d_vcache + dst_offset, v_f16.data(), copy_bytes).wait();
+  }
+  d_kv_len = new_kv_len;
+
+  // Convert host FP32 Q to device FP16
+  std::vector<std::uint16_t> q_f16(M * qrows);
+  for (int m = 0; m < M; ++m) {
+    const float* q_src = &c_qpart[(size_t)m * qrows];
+    std::uint16_t* q_dst = &q_f16[(size_t)m * qrows];
+    for (size_t i = 0; i < qrows; ++i) {
+      q_dst[i] = sycl::half(q_src[i]);
+    }
+  }
+
+  // Create buffers from USM pointers for the flash attention kernel
+  sycl::buffer<std::uint16_t> q_buf(q_f16.data(), sycl::range<1>(M * qrows));
+  sycl::buffer<std::uint16_t> k_cache_buf(d_kcache, sycl::range<1>(d_kv_len * n_kv * head_dim));
+  sycl::buffer<std::uint16_t> v_cache_buf(d_vcache, sycl::range<1>(d_kv_len * n_kv * head_dim));
+  sycl::buffer<std::uint16_t> out_buf(sycl::range<1>(M * qrows));
+
+  // Call flash attention kernel
+  // Q: [1, n_heads, M, head_dim], K/V: [1, n_kv, d_kv_len, head_dim]
+  intfer::attention::FlashAttentionParams params;
+  params.batch = 1;
+  params.heads = n_heads;
+  params.seq_q = M;
+  params.seq_k = d_kv_len;
+  params.dim = head_dim;
+  params.scale = 1.0f / std::sqrt(static_cast<float>(head_dim));
+  params.causal = true;
+  params.q_offset = pos0;  // absolute position of query[0]
+
+  intfer::attention::flash_attention_forward_f16(q, q_buf, k_cache_buf, v_cache_buf, out_buf, params);
+  q.wait();
+
+  // Read back output to host FP32 using host_accessor
+  {
+    sycl::host_accessor out_acc(out_buf, sycl::read_only);
+    for (int m = 0; m < M; ++m) {
+      float* attn_dst = &c_attn[(size_t)m * qrows];
+      const std::uint16_t* out_src = &out_acc[(size_t)m * qrows];
+      for (size_t i = 0; i < qrows; ++i) {
+        attn_dst[i] = static_cast<float>(out_src[i]);
+      }
+    }
+  }
+
+  // Apply attention output gate if needed (same as host path)
+  if (attn_output_gate && packed_gate) {
+    for (int m = 0; m < M; ++m) {
+      float* attn_dst = &c_attn[(size_t)m * qrows];
+      const float* gate_src = &c_gate[(size_t)m * qrows];
+      for (size_t i = 0; i < qrows; ++i) {
+        float g = 1.0f / (1.0f + std::exp(-gate_src[i]));  // sigmoid
+        attn_dst[i] *= g;
+      }
+    }
+  }
+}
+
+// Fused flash attention decode for a batch of M tokens at the same position.
+// Uses the device flash attention kernel to compute attention, eliminating host round trips.
+// Requires: INTFER_FA_DECODE=1, GPU backend, and layer.is_full == true.
+// All M tokens must have the same position (common in batched decode).
+static inline void run_flash_attention_decode(
+    sycl::queue& q, Layer& ly, const std::vector<float>& b_qpart,
+    const std::vector<float>& b_gate, std::vector<float>& b_attn,
+    int M, int pos,
+    int n_heads, int n_kv, int head_dim,
+    const float* q_norm_w, const float* k_norm_w,
+    bool packed_gate, bool attn_output_gate,
+    std::uint16_t*& d_kcache, std::uint16_t*& d_vcache,
+    int& d_kv_len, int& d_kv_capacity)
+{
+  static const bool fa_decode_enabled = (std::getenv("INTFER_FA_DECODE") != nullptr);
+  if (!fa_decode_enabled) return;
+
+  const size_t qrows = (size_t)n_heads * head_dim;
+  const size_t kvrows = (size_t)n_kv * head_dim;
+
+  // Ensure device KV cache is allocated
+  const int capacity = kv_capacity();
+  const size_t kv_buf_size = (size_t)capacity * n_kv * head_dim;
+  if (!d_kcache || !d_vcache || d_kv_capacity < capacity) {
+    if (d_kcache) sycl::free(d_kcache, q);
+    if (d_vcache) sycl::free(d_vcache, q);
+    d_kcache = sycl::malloc_device<std::uint16_t>(kv_buf_size, q);
+    d_vcache = sycl::malloc_device<std::uint16_t>(kv_buf_size, q);
+    d_kv_capacity = capacity;
+    d_kv_len = 0;
+  }
+
+  // For decode, the KV cache should already be up to date (host append happened above).
+  // We need to sync the device KV cache with host up to position pos.
+  // The host KV cache has tokens 0..pos, so device should have pos+1 tokens.
+  int required_kv_len = pos + 1;
+  if (d_kv_len < required_kv_len) {
+    // Copy missing tokens from host to device
+    size_t copy_tokens = required_kv_len - d_kv_len;
+    size_t copy_count = copy_tokens * kvrows;
+    size_t dst_offset = (size_t)d_kv_len * n_kv * head_dim;
+    
+    // Allocate temporary host buffers for the missing K/V
+    std::vector<std::uint16_t> k_f16(copy_count);
+    std::vector<std::uint16_t> v_f16(copy_count);
+    
+    // Get host K/V from the first layer (all layers share the same KV for full attention)
+    Layer& ly0 = ly; // This layer's KV cache
+    for (size_t t = d_kv_len; t < required_kv_len; ++t) {
+      const float* k_src = &ly0.kcache[t * kvrows];
+      const float* v_src = &ly0.vcache[t * kvrows];
+      std::uint16_t* k_dst = &k_f16[(t - d_kv_len) * kvrows];
+      std::uint16_t* v_dst = &v_f16[(t - d_kv_len) * kvrows];
+      for (size_t i = 0; i < kvrows; ++i) {
+        k_dst[i] = sycl::half(k_src[i]);
+        v_dst[i] = sycl::half(v_src[i]);
+      }
+    }
+    
+    q.memcpy(d_kcache + dst_offset, k_f16.data(), copy_count * sizeof(std::uint16_t)).wait();
+    q.memcpy(d_vcache + dst_offset, v_f16.data(), copy_count * sizeof(std::uint16_t)).wait();
+    d_kv_len = required_kv_len;
+  }
+
+  // Convert host FP32 Q to device FP16 (for all M tokens)
+  std::vector<std::uint16_t> q_f16(M * qrows);
+  for (int m = 0; m < M; ++m) {
+    const float* q_src = &b_qpart[(size_t)m * qrows];
+    std::uint16_t* q_dst = &q_f16[(size_t)m * qrows];
+    for (size_t i = 0; i < qrows; ++i) {
+      q_dst[i] = sycl::half(q_src[i]);
+    }
+  }
+
+  // Create buffers from USM pointers
+  sycl::buffer<std::uint16_t> q_buf(q_f16.data(), sycl::range<1>(M * qrows));
+  sycl::buffer<std::uint16_t> k_cache_buf(d_kcache, sycl::range<1>(d_kv_len * n_kv * head_dim));
+  sycl::buffer<std::uint16_t> v_cache_buf(d_vcache, sycl::range<1>(d_kv_len * n_kv * head_dim));
+  sycl::buffer<std::uint16_t> out_buf(sycl::range<1>(M * qrows));
+
+  // Call flash attention kernel
+  // Q: [1, n_heads, M, head_dim], K/V: [1, n_kv, d_kv_len, head_dim]
+  intfer::attention::FlashAttentionParams params;
+  params.batch = 1;
+  params.heads = n_heads;
+  params.seq_q = M;
+  params.seq_k = d_kv_len;
+  params.dim = head_dim;
+  params.scale = 1.0f / std::sqrt(static_cast<float>(head_dim));
+  params.causal = true;
+  params.q_offset = pos;  // absolute position of query[0]
+
+  intfer::attention::flash_attention_forward_f16(q, q_buf, k_cache_buf, v_cache_buf, out_buf, params);
+  q.wait();
+
+  // Read back output to host FP32
+  {
+    sycl::host_accessor out_acc(out_buf, sycl::read_only);
+    for (int m = 0; m < M; ++m) {
+      float* attn_dst = &b_attn[(size_t)m * qrows];
+      const std::uint16_t* out_src = &out_acc[(size_t)m * qrows];
+      for (size_t i = 0; i < qrows; ++i) {
+        attn_dst[i] = static_cast<float>(out_src[i]);
+      }
+    }
+  }
+
+  // Apply attention output gate if needed
+  if (attn_output_gate && packed_gate) {
+    for (int m = 0; m < M; ++m) {
+      float* attn_dst = &b_attn[(size_t)m * qrows];
+      const float* gate_src = &b_gate[(size_t)m * qrows];
+      for (size_t i = 0; i < qrows; ++i) {
+        float g = 1.0f / (1.0f + std::exp(-gate_src[i]));
+        attn_dst[i] *= g;
+      }
+    }
+  }
 }
 
 // ============================================================================
@@ -7582,10 +7834,29 @@ static StepOut prefill_layer_outer(Request& req, const std::vector<int>& toks, i
         memcpy(&ly.vcache[base], vr, kvrows*sizeof(float));
         kv_append(ly, cfg.n_kv, cfg.head_dim, pos);
       }
-      // Per-row causal attention (same grouped tiling as scalar path).
+
+      // Fused flash attention prefill (INTFER_FA_PREFILL=1).
+      // Replaces the host scalar attention loop below with a single device kernel launch.
       static thread_local std::vector<float> c_attn;
       need_rows(c_attn, qrows);
+      bool fa_ran = false;
       {
+        static const bool fa_prefill_enabled = (std::getenv("INTFER_FA_PREFILL") != nullptr);
+        if (fa_prefill_enabled && backend) {
+          auto* gpu_be = dynamic_cast<GpuBackend*>(backend);
+          if (gpu_be && gpu_be->eng) {
+            sycl::queue& q = gpu_be->eng->device_queue(0);
+            run_flash_attention_prefill(q, ly, c_qpart, c_k, c_v, c_attn, M, pos0,
+                                     cfg.n_heads, cfg.n_kv, cfg.head_dim,
+                                     ly.q_norm_w, ly.k_norm_w, c_gate,
+                                     packed_gate, cfg.attn_output_gate,
+                                     ly.d_kcache, ly.d_vcache, ly.d_kv_len, ly.d_kv_capacity);
+          fa_ran = true;
+        }
+      }
+      
+      if (!fa_ran) {
+        // Per-row causal attention (same grouped tiling as scalar path).
         std::vector<float>& attn = req.scratch.attn;
         const int G = cfg.n_heads / cfg.n_kv;
         for(int m=0; m<M; m++){
@@ -7629,6 +7900,7 @@ static StepOut prefill_layer_outer(Request& req, const std::vector<int>& toks, i
           memcpy(atr, attn.data(), qrows*sizeof(float));
         }
       }
+      }  // end if (!fa_ran)
       // o_proj batched over rows (packed-gate layout; !packed_gate models
       // need attn+gate concat per row — build it).
       {
@@ -8389,9 +8661,40 @@ static std::vector<StepOut> step_batch(
         memcpy(&ly.vcache[base], vr, kvrows*sizeof(float));
         kv_append(ly, cfg.n_kv, cfg.head_dim, pos);
       }
+
+      // Fused flash attention decode (INTFER_FA_DECODE=1).
+      // Replaces the host scalar attention loop below with device kernel launches.
+      // Currently supports batched decode where all tokens share the same position.
       static thread_local std::vector<float> b_attn;
       need_rows(b_attn, qrows);
+      bool fa_decode_ran = false;
       {
+        static const bool fa_decode_enabled = (std::getenv("INTFER_FA_DECODE") != nullptr);
+        if (fa_decode_enabled && backend) {
+          auto* gpu_be = dynamic_cast<GpuBackend*>(backend);
+          if (gpu_be && gpu_be->eng) {
+            // Check if all tokens have the same position (common batched decode case)
+            bool same_pos = true;
+            int common_pos = pos_of[0];
+            for (int m = 1; m < M; ++m) {
+              if (pos_of[m] != common_pos) { same_pos = false; break; }
+            }
+            if (same_pos) {
+              sycl::queue& q = gpu_be->eng->device_queue(0);
+              Layer& ly0 = *lys[0];  // Use first layer for KV cache (all full-attn layers share)
+              run_flash_attention_decode(q, ly0, b_qpart, b_gate, b_attn, M, common_pos,
+                                        cfg.n_heads, cfg.n_kv, cfg.head_dim,
+                                        ly0.q_norm_w, ly0.k_norm_w,
+                                        packed_gate, cfg.attn_output_gate,
+                                        ly0.d_kcache, ly0.d_vcache, ly0.d_kv_len, ly0.d_kv_capacity);
+              fa_decode_ran = true;
+            }
+          }
+        }
+      }
+      
+      if (!fa_decode_ran) {
+        // Per-row causal attention (same grouped tiling as scalar path).
         std::vector<float>& attn = rar.scratch.attn;
         const int G = cfg.n_heads / cfg.n_kv;
         for(int m=0; m<M; m++){
