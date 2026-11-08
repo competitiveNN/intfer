@@ -9,7 +9,6 @@ https://github.com/ggml-org/llama.cpp/actions/runs/40877595705
 https://github.com/ggml-org/llama.cpp/pull/30966
 
 # intel focused
-https://github.com/rizagp/arcinferzero
 https://github.com/Red-Weasel/machx-inference-engine
 https://github.com/urakozz/intel-arc-inference-server
 

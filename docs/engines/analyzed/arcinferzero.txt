@@ -1,22 +1,47 @@
-# rizagp/arcinferzero -- survey record
+# arcinferzero (rizagp/arcinferzero) -- from-scratch Intel iGPU inference engine (Level Zero/OpenCL)
 # https://github.com/rizagp/arcinferzero -- history of the review of this source (dated).
-# Survey 2026-11-01. NO CLONE AVAILABLE on this box (no directory under
-# /var/home/fra/dev/intfer/upstream_clones or /var/home/fra/dev/models), so the
-# source was not read and no perf idea was extracted. Declined as UNREACHABLE:
-# an engine survey that cannot read the source cannot certify a port.
+# Survey 2026-11-05, clone at /var/home/fra/dev/intfer/upstream_clones/arcinferzero, read-only.
 # Path style: intfer/<repo-relative path> | upstream/<clone-relative path, the
 # clone named by the header line above> | external/<a path outside both trees> |
-# absent/<a path the author asserts does not exist>. A CITATION carries a
-# location (":line") AND a path; a bare basename is refused.
-# Verdict: NO CLONE ON BOX -- declined as unreachable; no code copied, no flag added.
+# absent/<a path the author asserts does not exist>. A CITATION carries a location
+# (":line") AND a path; a bare basename is refused. Absolute paths are not used --
+# they are machine-specific and cannot be read by another checkout.
+# Verdict: REJECTED AS CODE (Intel iGPU/Xe-LPG vs Arc B580 dGPU; OpenCL/DP4a vs
+# SYCL/Level Zero/XMX; GGML IQ2 quants vs DashQ INT2 weight-format wall).
+# Transferable IDEAS: IQ2/IQ4 weight layout/repacking (codebook grids + per-block scales),
+# deterministic bit-identical output, prompt/session caching. MoE expert streaming -> TODO_EXTRA.
 
-## pipe-delimited record (2026-11-01)
+## pipe-delimited record (2026-11-05)
 # Format: NAME | upstream file:line | what it does | intfer seam | round trips/launches removed | weight-format wall? no-P2P? | effort | already shipped?
-rizagp/arcinferzero (unreachable) | absent/clone | no source read on this box | none | 0 (declined: no clone) | n/a | n/a | no -- NOT SURVEYED (no clone available; if a clone lands later, re-survey before any claim)
+IQ2_XXS/IQ2_XS/IQ2_S weight decode + GPU repacking | upstream/src/quants.h:170-260 (GGML_IQ2_XXS/IQ2_XS/IQ2_S cases) | decodes GGML 2-bit quant blocks with codebook grids + per-block scales into int16 GPU layout | intfer/src/quant/dashq.cpp (DashQ INT2 decode) | reduces host->device quant decode traffic | WEIGHT-FORMAT WALL (GGML IQ2 != DashQ INT2); no P2P | M | no -- NOT SHIPPED (DashQ INT2 layout is different from GGML IQ2)
+Deterministic bit-identical output (all runs, any cache size) | docs/features.md sec.4 | KL < 0.015 vs f32 CPU reference; 56/56 regression runs bit-identical | intfer design principle (bit-identical by construction) | N/A (correctness, not perf) | no weight-format wall; no P2P | S | ALREADY SHIPPED (intfer is bit-identical by construction)
+Prompt cache + session cache (per-project system prompts on disk) | docs/features.md sec.5 | cached prefix reused; recurrent state kept at turn boundaries; system prompts persisted per project | intfer/examples/intfer_cli/main.cpp pc_note_row / PrefixCache | removes re-processing of cached prefix | no weight-format wall; no P2P | S | ALREADY SHIPPED (PrefixCache + divergence-point learning, done)
+MoE expert streaming from SSD | docs/features.md sec.2 | experts streamed from SSD into GPU cache while computing | none (intfer 27B is dense) | N/A for dense 27B | no weight-format wall; no P2P | L | no -- NOT SHIPPED; MoE-only -> TODO_EXTRA
+DP4a int8 GEMM on iGPU (no XMX) | docs/features.md sec.1 | every matrix product on iGPU's int8 DP4a units | intfer uses XMX/DPAS joint_matrix on B580 | N/A | no weight-format wall; no P2P | L | no -- NOT SHIPPED; iGPU-only, wrong backend
+
+## 1. Weight-format wall: GGML IQ2 != DashQ INT2
+arcinferzero decodes GGML IQ2_XXS/IQ2_XS/IQ2_S blocks using codebook grids
+(upstream/src/quants.h:170-260) with per-block scales into int16 GPU layouts. The DashQ INT2
+weight format is different (intfer/src/quant/dashq.cpp). The layout approach (codebook +
+per-block scales, 8-block groups, 256-element superblocks) is structurally similar but the
+exact bit layout differs. This is a weight-format wall: any kernel port would require
+re-quantising the whole 27B weight set. Recorded as INFORMED-FROM-SCRATCH candidate only.
+
+## 2. Wrong hardware/backend class
+arcinferzero targets Intel iGPU (Xe-LPG / Meteor Lake / Lunar Lake), not
+Arc B580 dGPU. No XMX matrix engines. Backend is OpenCL (cl.h) with DP4a int8 GEMM, not
+SYCL/Level Zero with joint_matrix DPAS. The DP4a approach is irrelevant to our B580 XMX path.
+
+## 3. What IS already shipped in intfer
+- Deterministic bit-identical output: intfer is bit-identical by construction (not just tested).
+- Prompt/session cache: intfer has PrefixCache + divergence-point learning (done).
+- IQ2-style decoding: intfer has DashQ INT2 decode already (dashq.cpp).
+
+## 4. MoE expert streaming -> TODO_EXTRA
+Expert streaming from SSD (docs/features.md sec.2) is MoE-only; intfer 27B is dense.
+Recorded as TODO_EXTRA candidate for future MoE models.
 
 ## CONCLUSION
-
-No clone available on this box for https://github.com/rizagp/arcinferzero; the source was not read and no perf
-idea was extracted. Recorded as declined/unreachable rather than left as a
-dangling SOURCES.txt entry. If a clone is later acquired, re-survey it and
-replace this stub with real findings before claiming any port.
+Nothing ports as code. The IQ2 weight layout is the only potentially transferable idea, but
+it hits the DashQ INT2 weight-format wall. All other features are either already shipped in
+intfer or irrelevant (iGPU DP4a, MoE). No code copied.
