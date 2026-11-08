@@ -1,0 +1,74 @@
+# Strata-rdna3 (Niko1221/Strata fork for RDNA3) -- https://github.com/nicejunjie/Strata-rdna3
+# Survey 2026-11-05, clone at /var/home/fra/dev/intfer/upstream_clones/Strata-rdna3, read-only.
+# Path style: intfer/<repo-relative path> | upstream/<clone-relative path, the
+# clone named by the header line above> | external/<a path outside both trees> |
+# absent/<a path the author asserts does not exist>. A CITATION carries a location
+# (":line") AND a path; a bare basename is refused. Absolute paths are not used --
+# they are machine-specific and cannot be read by another checkout.
+# Verdict: transferable for PP2 (layer split + tensor parallel), no direct code port (AMD RDNA3 vs
+# Intel Arc Pro B580, ROCm vs SYCL/Level-Zero, GGUF vs DashQ INT2 weight-format wall).
+# Transferable IDEAS: PP2 layer split, tensor parallel, pipeline parallel, VRAM savings via aliasing,
+# GDN replay, MTP verify row selection, fast top-k, pipeline parallel prefill, VRAM-optimized layer split.
+
+## pipe-delimited record (2026-11-05)
+# Format: NAME | upstream file:line | what it does | intfer seam | round trips/launches removed | weight-format wall? no-P2P? | effort | already shipped?
+Pipeline parallel 2 via layer split + tensor parallel | upstream/src/llama_layer_split.h:1-60; upstream/src/exec/backend_llama.cpp:556-561,1147 | splits layers [0,23] on card 0 and [24,47] + output on card 1; no allreduce, activation handoff only | intfer has TP2 only, PP2 unimplemented | effort L | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+Tensor-parallel decode on 2 cards | upstream/src/llama_layer_split.h:1-60; upstream/src/exec/backend_llama.cpp:556-561,1147; README.md | every layer runs on both cards; attention split by head, experts split by id, partial results exchanged over PCIe 4.0 x8 | intfer has TP2 only, PP2 unimplemented | effort L | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+VRAM savings via aliasing and shared sessions | upstream/src/llama_layer_split.h:1-60; README.md | q/k/v slices read in place from full matrices (207 MiB); data-parallel session lives in tensor-parallel session memory (649 MiB); Q8_0 GDN projections read via row map (1,159 -> 394 MiB) | intfer has TP2 only, PP2 unimplemented | effort M | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+GDN rollback by replay instead of full state snapshots | upstream/contrib/llama.cpp/README.md patches 0086/0087 | per-token value-delta/key/gate records onto base state; single-sequence gated, S==128 | intfer SSM state handling | effort M | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+MTP verify row-selection audit (masked-context nextn row selection) | upstream/contrib/llama.cpp/README.md patch 0010 | masked-context nextn row selection discipline; correctness check against intfer's verify path | effort S | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+Fast top-k | upstream/contrib/llama.cpp/README.md patch 0084 | heap replace + sort, avoids full vocab copy + partial_sort over 248320 entries; ties/NaN/inf identical | intfer has no top-k symbol today | effort S | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+Tensor-parallel prefill (STRATA_TP_PREFILL=1) | upstream/contrib/llama.cpp/README.md | chunked prefill on both cards, refill head for long prompts | intfer has TP2 only, PP2 unimplemented | effort M | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+VRAM-optimized layer split (STRATA_TP_ALIAS_MAP=rows) | upstream/src/llama_layer_split.h:1-60; README.md | coarse layer split (0-23 vs 24-47) enables PP2 without allreduce; activation handoff only | intfer has TP2 only, PP2 unimplemented | effort L | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+VRAM savings from aliased q/k/v slices (207 MiB) and shared sessions (649 MiB) | upstream/src/llama_layer_split.h:1-60; README.md | q/k/v slices read in place from full matrices (207 MiB); data-parallel session lives in tensor-parallel session memory (649 MiB); Q8_0 GDN projections read via row map (1,159 -> 394 MiB) | intfer has TP2 only, PP2 unimplemented | effort M | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+
+## 1. PP2 via layer split + tensor parallel (second priority)
+Upstream mechanism: LLAMA_SPLIT_MODE_LAYER over two devices via tensor_split fractions (upstream/src/exec/llama_layer_split.h computes {K-0.5, n_layer+1-(K-0.5)} so the cut lands cleanly; upstream/src/exec/backend_llama.cpp:556-561 sets tensor_split and logs the split). Strata supports coarse layer split (0-23 on card 0, 24-47 on card 1) which avoids allreduce entirely (activation handoff only). Tensor parallel turns that pipeline off, keeping both cards busy. Supports UD-Q4_K_XL since 2026-11-02 (before: layer split + --pipeline-windows 2). PP2 is the second priority after TP2.
+
+## 2. Tensor parallel decode (first priority)
+Upstream mechanism: every layer runs on both cards; attention split by head, routed experts split by id, partial results exchanged over PCIe 4.0 x8. Layer split instead puts layers 0-23 on card 0 and 24-47 on card 1; --pipeline-windows 2 starts next decode window on card 0 before current one is verified, keeping both cards busy. Tensor parallel turns that pipeline off. Decode is +0.9..+9.1% on code and +4.0..+12.3% on English at every length; prefill is +0.6..+13.9%.
+
+## 3. VRAM savings via aliasing and shared sessions
+- STRATA_TP_ALIAS: q/k/v slices read in place from full matrices (207 MiB)
+- STRATA_TP_SHARE_DP=1: data-parallel prompt session lives in tensor-parallel session memory (649 MiB)
+- STRATA_TP_ALIAS_MAP=rows: Q8_0 GDN projections read via row map (1,159 -> 394 MiB)
+- Total ~1.6 GiB per card; expert cache grows from 7,178+6,566 to 7,807+7,186 slots. None of them changes the arithmetic; aliases read same bytes, mapped slices checked bit for bit.
+
+## 4. Pipeline parallel 2 (PP2) candidate
+- Layer split (0-23 on card 0, 24-47 on card 1) avoids allreduce, activation handoff only
+- Tensor parallel turns that pipeline off, keeping both cards busy
+- Supports UD-Q4_K_XL since 2026-11-02 (before: layer split + --pipeline-windows 2)
+- PP2 is second priority after TP2
+- Effort L (coarse-grained, no allreduce)
+- Seam: examples/intfer_cli/main.cpp (PP path absent today); upstream/src/exec/llama_layer_split.h + backend_llama.cpp:556-561,1147
+- [Enhanced with multi-stage (2-4 stages) async pinned USM handoff ring]
+
+## 5. GDN rollback by replay (future optimization)
+- Replaces n_rs_seq+1 full state planes with base state + per-token (value-delta/key/gate) records
+- Single-sequence gated, S==128
+- Reduces GDN rollback memory/traffic under speculative verify
+- Effort M
+
+## 5. MTP verify row-selection audit (correctness)
+- Masked-context nextn row selection discipline; correctness check against intfer's verify path
+- Effort S
+
+## 6. Fast top-k (sampling)
+- Heap replace + sort over 248320 entries; avoids full copy + partial_sort
+- Effort S
+
+## 7. VRAM savings from aliasing and shared sessions
+- q/k/v slices read in place from full matrices (207 MiB)
+- data-parallel session lives in tensor-parallel session memory (649 MiB)
+- Q8_0 GDN projections read via row map (1,159 -> 394 MiB)
+- Total ~1.6 GiB per card; expert cache grows from 7,178+6,566 to 7,807+7,186 slots
+- No arithmetic changes; aliases read same bytes, mapped slices checked bit for bit.
+
+## CONCLUSION
+Strata-rdna3 provides strong evidence that PP2 (layer split + tensor parallel) is feasible on no-P2P hardware. The strongest 27B-relevant items are:
+- PP2 layer split (no allreduce, suits no-P2P 2×B580)
+- Quantized KV attention (reinforces existing TODO.md item)
+- GDN replay (future optimization for 48 GDN layers)
+- MTP verify row selection (correctness, not perf)
+- Fast top-k (sampling cost)
+- Tensor parallel decode (first priority)

@@ -156,3 +156,21 @@ gufo near-miss INTFER_MLP_PARTIAL_DOWN / INTFER_LA_OUT_TP2 | intfer's own TP=2 s
 # host-side and cheap: learn the prefix-cache divergence point (effort S), and add
 # an explicit speculative-scratch reserve (effort S). Both are decided by operator
 # runs, neither by a tok/s. Longer record: docs/engines/analyzed/gufo.txt.
+
+# ============================================================================
+# SURVEY -- Strata-rdna3 (github.com/nicejunjie/Strata-rdna3), 2026-11-05.
+# Clone: /var/home/fra/dev/intfer/upstream_clones/Strata-rdna3, read-only.
+# VERDICT: 0 candidates port as code. Transferable ideas recorded in
+# docs/engines/analyzed/strata-rdna3.txt (PP2 layer split, tensor parallel, pipeline parallel, GDN replay, MTP verify row selection, fast top-k). Longer
+# decision record: docs/engines/analyzed/strata-rdna3.txt.
+
+# BACKEND WALL: ROCm (ROCm 6.0) vs intfer's SYCL/Level-Zero; weights are GGUF vs DashQ INT2 (weight-format wall for any kernel port). No P2P on either side; Strata's layer split needs none (activation handoff only).
+# Strata serves Qwen3.8-27B on 2×RX 7900 XTX; multi-card via layer split.
+
+# PP2 layer split (PP2) | upstream/src/exec/llama_layer_split.h:1-60; upstream/src/exec/backend_llama.cpp:556-561,1147 | coarse layer split, no allreduce | intfer has TP2 only, PP2 unimplemented | effort L | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+# Tensor parallel decode (TP2) | upstream/src/llama_layer_split.h:1-60; upstream/src/exec/backend_llama.cpp:556-561,1147; README.md | every layer runs on both cards; attention split by head, experts split by id, partial results exchanged over PCIe 4.0 x8 | intfer has TP2 only, PP2 unimplemented | effort L | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+# VRAM savings via aliasing and shared sessions | upstream/src/llama_layer_split.h:1-60; README.md | q/k/v slices read in place from full matrices (207 MiB); data-parallel session lives in tensor-parallel session memory (649 MiB); Q8_0 GDN projections read via row map (1,159 -> 394 MiB) | intfer has TP2 only, PP2 unimplemented | effort M | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+# GDN rollback by replay (future optimization) | upstream/contrib/llama.cpp/README.md patches 0086/0087 | per-token value-delta/key/gate records onto base state; single-sequence gated, S==128 | intfer SSM state handling | effort M | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+# MTP verify row-selection audit (correctness) | upstream/contrib/llama.cpp/README.md patch 0010 | masked-context nextn row selection discipline; correctness check against intfer's verify path | effort S | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+# Fast top-k (sampling) | upstream/contrib/llama.cpp/README.md patch 0084 | heap replace + sort, avoids full vocab copy + partial_sort over 248320 entries; ties/NaN/inf identical | intfer has no top-k symbol today | effort S | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+# MoE expert cache + multimodal serving | upstream/contrib/llama.cpp/README.md patches 0021,0024,0042,0046,0056,0063,0069,0070,0075; upstream/README.md | MoE-only + image/TTS/STT | none (dense 27B) | effort L | REJECTED WITH REASON (MoE/serving, not 27B text perf) -> TODO_EXTRA.md

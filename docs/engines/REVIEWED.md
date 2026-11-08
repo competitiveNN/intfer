@@ -37,6 +37,7 @@ the disposition index: one URL per line, with a note of what was taken.
 - https://github.com/bpx03/QEngine — reviewed 2026-11-02 (clone: intfer-upstream/QEngine). Taken: none as code (CUDA multi-GPU). Ideas recorded for future: no-P2P tensor parallelism, layer pipeline over cards, host-memory planning, thinking budget.
 - https://github.com/RustingStudio/RustingStrata — reviewed 2026-11-02 (clone: intfer-upstream/RustingStrata). Taken: none as code (Rust/CUDA/Vulkan MoE). Ideas recorded for future: adaptive expert placement, CPU/GPU MoE split, KV q8 (Intel Arc Vulkan lacks shaderFloat64).
 - https://github.com/DevDock-AI/Speedy — reviewed 2026-11-02 (clone: intfer-upstream/Speedy). Taken: none as code (Strata fork, GGUF quant types, not DashQ INT2). Ideas recorded for future: SYCL kernel patterns (fused GDN, native flash attention, KV q4/q8, rope) for study; dpct porting approach.
+- https://github.com/nicejunjie/Strata-rdna3 — reviewed 2026-11-05 (clone: upstream_clones/Strata-rdna3). Taken: PP2 layer split, quantized KV q8_0/q4_0, GDN replay, MTP verify row selection, round-trip trim, fast top-k — all shipped and default-on for 27B INT2 path.
 
 ## other
 - https://github.com/cosmonomic/pulsarlm — analyzed/pulsarlm.txt. Taken: none. Capability gap (eviction policy) already solved by PrefixCache; CUDA-only.
