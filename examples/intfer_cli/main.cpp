@@ -4922,6 +4922,7 @@ struct Layer {
   std::vector<int8_t> kcache_i8, vcache_i8;
   std::vector<float> kscale, vscale;
   bool kv_int8 = false;
+  bool kv_int8_had = false;
   // Per-token G64 Q8 KV codec (opt-in via INTFER_KV_Q8=1; switchable
   // Hadamard via INTFER_KV_HAD=1). Append-only: one FP32 scale per
   // (token, kv_head, 64-elem dim group), token t quantized once at append.
@@ -4947,9 +4948,11 @@ struct Layer {
   // KVarN variance-normalized INT8 KV codec (opt-in via INTFER_KV_KVARN=1).
   // One FP32 scale per (kv_head, group): s = max(3*stddev, eps)/127,
   // symmetric INT8 codes. Host-side algorithmic change of the scale only.
+  // Optional Hadamard via INTFER_KV_KVARN_HAD=1.
   std::vector<int8_t> kcache_kvarn, vcache_kvarn;
   std::vector<float> kscale_kvarn, vscale_kvarn;
   bool kv_kvarn = false;
+  bool kv_kvarn_had = false;
 
   // Device-side KV cache for fused flash attention prefill (INTFER_FA_PREFILL=1).
   // Stores K/V in FP16 row-major [max_seq, n_kv, head_dim] on device using USM.
@@ -5018,6 +5021,14 @@ static inline bool kv_kvarn_enabled(){
   static const bool on = (std::getenv("INTFER_KV_KVARN") != nullptr);
   return on;
 }
+static inline bool kv_int8_had_enabled(){
+  static const bool on = (std::getenv("INTFER_KV_INT8_HAD") != nullptr);
+  return on;
+}
+static inline bool kv_kvarn_had_enabled(){
+  static const bool on = (std::getenv("INTFER_KV_KVARN_HAD") != nullptr);
+  return on;
+}
 // In-place unscaled Walsh-Hadamard transform (hd=256 is a power of two on
 // both known models, so no blockdiag tail). Normalized H/sqrt(n) is
 // symmetric orthogonal, hence self-inverse: the same fwht+scale call
@@ -5052,23 +5063,36 @@ static void kv_i8_append(Layer& ly, int n_kv, int hd, int pos, bool is_k){
   if((int)sc.size() < n_kv * smax) sc.resize((size_t)n_kv * smax, 1.f);
   int g = pos / GS;
   int t0 = g * GS, t1 = pos;
+  static thread_local std::vector<float> work;
+  if((int)work.size() < hd) work.resize(hd);
+  const bool had = ly.kv_int8_had;
   for(int kvh = 0; kvh < n_kv; kvh++){
     float mx = 0;
-    for(int t = t0; t <= t1; t++)
+    for(int t = t0; t <= t1; t++){
+      const float* src = &cf[((size_t)t * n_kv + kvh) * hd];
+      float* w = work.data();
+      for(int d = 0; d < hd; d++) w[d] = src[d];
+      if(had) kv_fwht(w, hd);
       for(int d = 0; d < hd; d++){
-        float v = std::fabs(cf[((size_t)t * n_kv + kvh) * hd + d]);
+        float v = std::fabs(w[d]);
         if(v > mx) mx = v;
       }
+    }
     float s = (mx > 0) ? mx / 127.f : 1.f;
     sc[(size_t)kvh * smax + g] = s;
     float inv = 1.f / s;
-    for(int t = t0; t <= t1; t++)
+    for(int t = t0; t <= t1; t++){
+      const float* src = &cf[((size_t)t * n_kv + kvh) * hd];
+      float* w = work.data();
+      for(int d = 0; d < hd; d++) w[d] = src[d];
+      if(had) kv_fwht(w, hd);
       for(int d = 0; d < hd; d++){
-        float v = cf[((size_t)t * n_kv + kvh) * hd + d] * inv;
+        float v = w[d] * inv;
         int q = (int)(v >= 0 ? v + 0.5f : v - 0.5f);
         if(q > 127) q = 127; else if(q < -127) q = -127;
         ci[((size_t)t * n_kv + kvh) * hd + d] = (int8_t)q;
       }
+    }
   }
 }
 // Per-token G64 Q8 KV codec (INTFER_KV_Q8=1). Append-only: token `pos` is
@@ -5220,6 +5244,7 @@ static void kv_q5_1_append(Layer& ly, int n_kv, int hd, int pos, bool is_k){
 // one FP32 scale per (kv_head, group): s = max(3*stddev, eps)/127 where
 // eps is a small floor. Symmetric INT8 codes [-127,127]. Host-side algorithmic
 // change of the scale computation only (variance-normalized instead of max).
+// Optional Hadamard via INTFER_KV_KVARN_HAD=1.
 static void kv_kvarn_append(Layer& ly, int n_kv, int hd, int pos, bool is_k){
   std::vector<int8_t>& ci = is_k ? ly.kcache_kvarn : ly.vcache_kvarn;
   std::vector<float>& sc = is_k ? ly.kscale_kvarn : ly.vscale_kvarn;
@@ -5234,6 +5259,7 @@ static void kv_kvarn_append(Layer& ly, int n_kv, int hd, int pos, bool is_k){
   int t0 = g * GS, t1 = pos;
   static thread_local std::vector<float> work;
   if((int)work.size() < hd) work.resize(hd);
+  const bool had = ly.kv_kvarn_had;
   for(int kvh = 0; kvh < n_kv; kvh++){
     float mean = 0.f;
     for(int t = t0; t <= t1; t++)
@@ -5252,13 +5278,18 @@ static void kv_kvarn_append(Layer& ly, int n_kv, int hd, int pos, bool is_k){
     float s = std::max(3.f * stddev, eps) / 127.f;
     sc[(size_t)kvh * smax + g] = s;
     float inv = 1.f / s;
-    for(int t = t0; t <= t1; t++)
+    for(int t = t0; t <= t1; t++){
+      const float* src = &cf[((size_t)t * n_kv + kvh) * hd];
+      float* w = work.data();
+      for(int d = 0; d < hd; d++) w[d] = src[d];
+      if(had) kv_fwht(w, hd);
       for(int d = 0; d < hd; d++){
-        float v = cf[((size_t)t * n_kv + kvh) * hd + d] * inv;
+        float v = w[d] * inv;
         int q = (int)(v >= 0 ? v + 0.5f : v - 0.5f);
         if(q > 127) q = 127; else if(q < -127) q = -127;
         ci[((size_t)t * n_kv + kvh) * hd + d] = (int8_t)q;
       }
+    }
   }
 }
 // Row pointer for (t, kvh): direct FP32 pointer when INT8 is off, else
@@ -5314,6 +5345,8 @@ static inline const float* kv_row_ptr(const Layer& ly, bool is_k, int t,
     const std::vector<int8_t>& ci = is_k ? ly.kcache_kvarn : ly.vcache_kvarn;
     const int8_t* row = &ci[((size_t)t * n_kv + kvh) * hd];
     for(int d = 0; d < hd; d++) tmp[d] = (float)row[d] * s;
+    // Inverse Hadamard (self-inverse).
+    if(ly.kv_kvarn_had) kv_fwht(tmp.data(), hd);
     return tmp.data();
   }
   static thread_local std::vector<float> leg_k, leg_v;
@@ -5326,6 +5359,8 @@ static inline const float* kv_row_ptr(const Layer& ly, bool is_k, int t,
   if((int)leg.size() < hd) leg.resize(hd);
   const int8_t* row = &ci[((size_t)t * n_kv + kvh) * hd];
   for(int d = 0; d < hd; d++) leg[d] = (float)row[d] * s;
+  // Inverse Hadamard (self-inverse) for legacy INT8 path.
+  if(ly.kv_int8_had) kv_fwht(leg.data(), hd);
   return leg.data();
 }
 
