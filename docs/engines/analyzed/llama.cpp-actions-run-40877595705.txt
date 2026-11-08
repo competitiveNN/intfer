@@ -1,0 +1,23 @@
+# llama.cpp CI run #40877595705 (ggml-org/llama.cpp) — MoE cache ClassLRU CI run
+# https://github.com/ggml-org/llama.cpp/actions/runs/40877595705 — history of the review of this source (dated).
+# Survey 2026-11-05; not clonable (CI run, not a repo). Fetch via GitHub API.
+# Path style: intfer/<repo-relative path> | upstream/<clone-relative path> | external/<path outside both trees> | absent/<path>. A CITATION carries a location (":line") AND a path; a bare basename is refused.
+# Verdict: NOT REVIEWABLE AS CODE (CI run, not a repository). The underlying branch sanmai/llama.cpp feat/moe-cache-classlru implements MoE cache (ClassLRU) — MoE-only, not applicable to dense 27B. No transferable items for the 27B INT2 path.
+
+## Summary (from GitHub API, 2026-11-05)
+- CI run id: 40877595705, name: "CI (wasm)", workflow: build-wasm.yml
+- Head branch: feat/moe-cache-classlru (fork sanmai/llama.cpp), head sha: 82466a9a3ff14aa7a6f3f4fba5f0c8d7affa0f1f
+- Status: completed, conclusion: cancelled
+- Event: pull_request, actor: sanmai
+- Created: 2026-10-29T12:57:21Z
+- Head commit: "not a copy, not just skip" by Alexey Kopytko (alexey@kopytko.com), 2026-10-29T12:56:50Z
+
+## Classification
+- MoE cache (ClassLRU/LRFU hybrid) — MoE-only feature for models larger than GPU memory
+- Not applicable to dense Qwen 3.8 27B INT2 path
+- Weight-format: GGUF (llama.cpp), not DashQ INT2 — weight-format wall
+- No P2P considerations (single-device focus)
+- Effort: N/A (not reviewable as code)
+
+## Conclusion
+Nothing transferable to intfer's 27B INT2 path. MoE-only feature on a CI run that was cancelled. No code copied; no analysis file needed beyond this record.

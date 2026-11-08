@@ -7,12 +7,14 @@ the disposition index: one URL per line, with a note of what was taken.
 
 ## llamacpp family
 - https://github.com/ggml-org/llama.cpp — analyzed/llamacpp.txt. Taken: norm/conv-prep launch-geometry (INTFER_LA_CONV_PREP_WG); general GGUF/SYCL reference. No weight-format wall bypass.
+- https://github.com/ggml-org/llama.cpp/pull/30966 — reviewed 2026-11-05 (merged PR, not clonable standalone). Taken: none. llama_moe_cpu: run missed experts on CPU + moe-cache-tune.py; MoE-only, merged into llama.cpp master, not applicable to dense 27B INT2.
 - https://github.com/Torchit1/llama.cpp — analyzed/fork_b580.txt. Taken: fork_b580 SYCL conv chain (INTFER_LA_CONV_PREP_WG); un-taken half >1 work-item noted.
 - https://github.com/snailium/llama.cpp-sycl-intel-b70 — analyzed/snailium.txt. Taken: none (unreachable clone); no code copied.
 - https://github.com/Anbeeld/beellama.cpp — analyzed/beellama.txt. Taken: none. KVarN KV record layout declined (weight-format wall); fit-tail host retry-state has no kernel consumer.
 - https://github.com/edagher92-coder/arc-llm-lab — analyzed/arc_llm_lab.txt. Taken: none (unreachable clone).
 - https://github.com/IST-DASLab/disaggregated-llama.cpp.git — analyzed/disaggregated_llama.txt. Taken: none (unreachable clone).
 - https://github.com/ggml-org/llama.cpp/pull/30971 — analyzed/llama_cpp_pr_30971.txt. Taken: none (unreachable clone).
+- https://github.com/ggml-org/llama.cpp/actions/runs/40877595705 — reviewed 2026-11-05 (CI run, not clonable). Taken: none. MoE cache ClassLRU on sanmai/llama.cpp feat/moe-cache-classlru branch; MoE-only, not applicable to dense 27B INT2; CI run was cancelled.
 - https://github.com/JakeATX/llamAmpere — reviewed 2026-11-02 (clone: intfer-upstream/llamAmpere). Taken: none as code (CUDA/Ampere-only). Ideas recorded for future: SJ-KVaRN KV cache quantization, adaptive MTP draft depth, prompt cache/checkpoints (intfer already has PrefixCache).
 - https://github.com/ewhacc/tandem.cpp — reviewed 2026-11-02 (clone: intfer-upstream/tandem.cpp). Taken: none as code (CUDA MoE offload patch). Ideas recorded for future: MoE expert cache + CPU/GPU split, hyper-connection fusions, GDN direct/conv state (CUDA-only).
 

@@ -5,8 +5,6 @@
 # All review history lives ONLY in those files -- this file carries no findings.
 
 # llamacpp
-https://github.com/ggml-org/llama.cpp/actions/runs/40877595705
-https://github.com/ggml-org/llama.cpp/pull/30966
 
 # intel focused
 https://github.com/urakozz/intel-arc-inference-server

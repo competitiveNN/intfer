@@ -213,3 +213,19 @@ gufo near-miss INTFER_MLP_PARTIAL_DOWN / INTFER_LA_OUT_TP2 | intfer's own TP=2 s
 # FleetPrefixCache (per-device trie/LRU) | upstream/src/core/fleet_prefix_cache.cpp:1-100 | per-device KV + DN payload; trie walk; LRU eviction | intfer/examples/intfer_cli/main.cpp pc_note_row / PrefixCache | effort S | ALREADY SHIPPED
 # DeltaNet/GDN recurrence | upstream/src/ops/deltanet.cpp:1-200 | gated_rms_norm, l2_norm_scale, compute_g_beta, deltanet_recurrence | intfer SSM/GDN handling | effort M | REJECTED AS CODE (weight-format wall), INFORMED-FROM-SCRATCH candidate; Xe2 HW non-determinism caveat
 # MoE kernels (gemm_q4k_dpas, moe_q8, moe_qwen3, etc.) | upstream/src/ops/moe.cpp, moe_fused.cpp, moe_q8.cpp, moe_qwen3.cpp | MoE-only expert kernels | none (dense 27B) | effort L | REJECTED WITH REASON (MoE-only) -> TODO_EXTRA.md
+
+# ============================================================================
+# SURVEY -- llama.cpp CI run #40877595705 (github.com/ggml-org/llama.cpp), 2026-11-05.
+# Not clonable (CI run on sanmai/llama.cpp feat/moe-cache-classlru). Fetched via GitHub API.
+# VERDICT: NOT REVIEWABLE AS CODE. MoE cache ClassLRU — MoE-only, not applicable to dense 27B INT2.
+# CI run was cancelled. No transferable items.
+
+# MoE cache ClassLRU | external/github API: actions/runs/40877595705 | MoE cache (ClassLRU/LRFU hybrid) on llama.cpp fork | none (MoE-only) | effort N/A | NOT REVIEWABLE AS CODE (CI run, cancelled; MoE-only)
+
+# ============================================================================
+# SURVEY -- llama.cpp PR #30966 (github.com/ggml-org/llama.cpp), 2026-11-05.
+# Not clonable as standalone repo (merged PR on ggml-org/llama.cpp). Fetched via GitHub API.
+# VERDICT: NOT REVIEWABLE AS CODE. llama_moe_cpu: run missed experts on CPU + moe-cache-tune.py; MoE-only, merged into llama.cpp master.
+# Not applicable to dense 27B INT2. No transferable items.
+
+# llama_moe_cpu offload | external/github API: pulls/30966 | --moe-cache-cpu-share runs missed experts on CPU; moe-cache-tune.py tunes cache/share | none (MoE-only) | effort N/A | NOT REVIEWABLE AS CODE (merged PR; MoE-only)

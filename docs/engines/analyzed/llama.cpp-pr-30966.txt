@@ -1,0 +1,27 @@
+# llama.cpp PR #30966 (ggml-org/llama.cpp) — llama_moe_cache: run missed experts on CPU, add tuning script
+# https://github.com/ggml-org/llama.cpp/pull/30966 — history of the review of this source (dated).
+# Survey 2026-11-05; not clonable as a standalone repo (PR on ggml-org/llama.cpp). Fetched via GitHub API.
+# Path style: intfer/<repo-relative path> | upstream/<clone-relative path> | external/<path outside both trees> | absent/<path>. A CITATION carries a location (":line") AND a path; a bare basename is refused.
+# Verdict: NOT REVIEWABLE AS CODE (merged PR, not a separate repo). MoE-only feature — run missed experts on CPU with --moe-cache-cpu-share, plus moe-cache-tune.py tuning script. Not applicable to dense 27B INT2 path.
+
+## Summary (from GitHub API, 2026-11-05)
+- PR #30966, title: "llama_moe_cache: run missed experts on CPU, add tuning script"
+- State: closed, merged: true, merged at: 2026-11-07T16:20:59Z
+- Author: am17an, assignee: ggerganov
+- Base: ggml-org:master (sha 6c01da6278ab6c69ed67d9124806b50d2b299ba7)
+- Head: ggml-org:aman/moe-cache-cpu-misses (sha c0b02cd6fcad1f441c457f692611ad93896056ae)
+- Merged by: am17an
+- Additions: 1169, deletions: 183, changed files: 18, commits: 14
+- Labels: documentation, server, ggml
+- Key mechanism: --moe-cache-cpu-share parameter executes missed experts on CPU; scripts/moe-cache-tune.py tunes cache MiB and CPU share
+- Measured on Qwen3.8-Flash-Next-IQ4_NL: up to 83.0 tok/s with --moe-cache-mib 24000 --moe-cache-cpu-share 0
+
+## Classification
+- MoE expert cache / CPU offload — MoE-only feature
+- Not applicable to dense Qwen 3.8 27B INT2 path
+- Weight-format: GGUF (llama.cpp), not DashQ INT2 — weight-format wall
+- No P2P considerations (single-device focus with CPU offload)
+- Effort: N/A (not reviewable as code; merged into llama.cpp master)
+
+## Conclusion
+Nothing transferable to intfer's 27B INT2 path. MoE-only CPU offload feature merged into llama.cpp master. No code copied; no analysis file needed beyond this record.
