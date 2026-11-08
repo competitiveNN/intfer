@@ -3595,9 +3595,10 @@ sycl::event dpas48_tiled(sycl::queue& q, const Dpas48Params& p,
   // claimed block. A WI loops, claiming the next free block, and stops when
   // the counter reaches n_blocks; every block is processed by exactly the WI
   // that claimed it, so the arithmetic is unchanged.
-  // INTFER_TILE_SCHED: default ON (prefill work-stealing SLM claim queue).
-  // Opt-out via INTFER_NO_TILE_SCHED=1. Pure dispatch change, bit-exact.
-  const bool tile_sched = (std::getenv("INTFER_NO_TILE_SCHED") == nullptr);
+  // INTFER_TILE_SCHED: default OFF on B580 (E4 kernel mismatch R=1 vs R=2 with
+  // work-stealing on physical hardware). Opt-in via INTFER_TILE_SCHED=1.
+  // Pure dispatch change, bit-exact when enabled.
+  const bool tile_sched = (std::getenv("INTFER_TILE_SCHED") != nullptr);
 
   return q.submit([&](sycl::handler& h) {
     if (dep != sycl::event{}) h.depends_on(dep);

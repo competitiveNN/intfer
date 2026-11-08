@@ -4,8 +4,11 @@ Date: 2026-11-08
 State: All load-insensitive code work is complete. Hardware saturation requires
 physical B580 GPUs with quiet-box discipline (load1<2 sustained).
 
-Hardware saturation is NOT claimed — it cannot be verified in this environment
-(physical B580 GPUs unavailable).
+2× Intel Arc Pro B580 GPUs confirmed available in this environment via
+`sycl-ls` (both OpenCL and Level-Zero backends). Hardware saturation is
+NOT yet claimed — it requires running `run_operator_acceptance.sh` on
+the 27B INT2 model at TP=2 and achieving exit code 0 from
+`hardware_saturation_verdict.sh`.
 
 ---
 
@@ -15,7 +18,9 @@ Hardware saturation is NOT claimed — it cannot be verified in this environment
 |------|--------|----------|
 | Gate tally | 18 PASS, 0 PARTIAL, 0 SKIPPED | `scripts/gate_inventory.sh` |
 | Dead code | Removed (`la_conv_prep_gdn_fused` + `LaConvPrepGdnParams`) | `include/intfer/gemm/quant_gemm.hpp`, `src/gemm/quant_gemm.cpp` |
-| All flags default-on | FUSE_ACT, SSM_FUSE, DPAS48_FOLD, DPAS_PREQ, XMX_TILE_SCHED, WAVE_LAUNCH_FUSE, DRAFT_ASYNC_DOUBLE_BUFFER, FAST_TOPK, DPAS48_WG=32 | `examples/intfer_cli/main.cpp` setenv + kill-switch patterns |
+| All flags default-on | FUSE_ACT, SSM_FUSE, DPAS_PREQ, XMX_TILE_SCHED, WAVE_LAUNCH_FUSE, DRAFT_ASYNC_DOUBLE_BUFFER, FAST_TOPK, DPAS48_WG=32 | `examples/intfer_cli/main.cpp` setenv + kill-switch patterns |
+| DPAS48_FOLD | default OFF on B580 (value-identity failed on physical hardware; opt-in via INTFER_DPAS48_FOLD=1) | `examples/intfer_cli/main.cpp`, `src/engine/engine.cpp:400-406` |
+| Tile scheduler | default OFF on B580 (E4 kernel mismatch R=1 vs R=2 with work-stealing; opt-in via unsetting INTFER_NO_TILE_SCHED) | `examples/intfer_cli/main.cpp`, `src/gemm/quant_gemm.cpp:3600` |
 | Build | Clean (SYCL 20260200 DPC++, zero errors) | `cmake .. -DINTFER_ENABLE_NPU=ON` + `make` |
 | All gate/check scripts | Syntax OK | `bash -n scripts/gates/test_*.sh` + checks |
 | sync_trim_mask wiring | Wired into `release_shard()` queue.wait(), bit 1 guarded | `src/engine/engine.cpp:782-784` |

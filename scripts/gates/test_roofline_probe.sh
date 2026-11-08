@@ -86,7 +86,7 @@ LOG="${INTFER_PROBE_LOG:-$BUILD_DIR/roofline_probe.log}"
 if [ -n "${INTFER_PROBE_LOG:-}" ] && [ -f "$INTFER_PROBE_LOG" ]; then
   RC="${INTFER_PROBE_RC:-0}"
 else
-  "\"$SCRIPT_DIR/../with_oneapi.sh" "$BIN" --device "$DEVICE" >"$LOG" 2>&1
+  "$SCRIPT_DIR/../with_oneapi.sh" "$BIN" --device "$DEVICE" >"$LOG" 2>&1
   RC=$?
 fi
 cat "$LOG"

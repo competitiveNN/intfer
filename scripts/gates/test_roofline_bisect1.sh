@@ -41,7 +41,7 @@ if [ "$PROBE_TIMEOUT" -ge "$RUNNER_BUDGET" ]; then
   exit 1
 fi
 
-timeout -k 15 "$PROBE_TIMEOUT" "\"$SCRIPT_DIR/../with_oneapi.sh" "$BIN" --device "$DEVICE" \
+timeout -k 15 "$PROBE_TIMEOUT" "$SCRIPT_DIR/../with_oneapi.sh" "$BIN" --device "$DEVICE" \
   >"$LOG" 2>&1
 RC=$?
 cat "$LOG"
