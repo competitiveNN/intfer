@@ -1,16 +1,81 @@
-Analyzed source: Code000-211/RadianceMemory & RadianceSwap
-Local clones: upstream_clones/RadianceMemory, upstream_clones/RadianceSwap
-Date reviewed: 2026-11-08
+Analyzed source: Code000-211/RadianceMemory
+Local clone: upstream_clones/RadianceMemory
+Date reviewed: 2026-11-08 (comprehensive re-review per updated guidelines)
 
 ### Summary of Engine Architecture
-RadianceMemory: Memory management and allocation system for inference.
-RadianceSwap: GPU memory swapping/paging system for large models.
+RadianceMemory: sparse-attention KV cache memory management for QSA (q-sparse attention) models.
+Window residency: keeps only frequently-read KV blocks in VRAM, pages cold blocks to pinned host.
+Block table with three states: resident (>=0), empty (-1), cold (-2-slot). Pager for decode steps.
+Sweep for demotion. Promotion for dense steps. Prefix cache integration.
+
+### Deep Code Inspection Findings
+
+Explored: README.md, engine.cpp, kvstream/, mem/, sched/, device/, kv_autoquant.cpp,
+avx_had.h, avx_gdn.cpp, avx_quant.cpp, avx_sample.cpp.
+
+Key patterns found:
+- Window residency: KV blocks paged in/out of VRAM based on access patterns.
+  Sink (first 512 tokens) + tail (last 2048 tokens) stay resident. Middle blocks
+  are cold (host RAM) and paged in only when selected by QSA indexer.
+- Block table encoding: >=0 (pool block id), -1 (empty), -2-slot (cold host slot).
+- Pager: copies cold blocks to scratch pages for decode steps. Page cache keeps
+  copies until evicted.
+- Sweep: demotes least-recently-used blocks to host. Re-point for unchanged blocks.
+- Promotion: dense steps (full attention) promote cold blocks back to VRAM.
+- KV autoquant: per-layer quantization decisions based on noise floor.
+- GDN: gated delta net kernels (avx_gdn.cpp) with conv, norm, recurrence.
+- Hadamard: avx_had.h for Hadamard transforms.
+- Quantization: avx_quant.cpp for various quant schemes.
+- Sampling: avx_sample.cpp for top-k, top-p, temperature.
+- Memory: engine_hostmem.cpp for host memory management.
+
+### Candidates for TODO.md (Directly helps 27B DashQ INT2 on 2x B580)
+
+1. **KV Autoquant (Per-Layer Quantization Decisions)** (`upstream/kv_autoquant.cpp:1`, `upstream/kv_autoquant.h:1`)
+   - *Upstream:* Per-layer quantization decisions based on noise floor measurements.
+     Decides which layers can use lower precision without quality loss.
+   - *Intfer match:* `intfer/src/quant/` or quantization pipeline. Need to verify
+     if intfer has per-layer quantization decisions.
+   - *Transferable:* The noise-floor-based quantization decision pattern could inform
+     intfer's quantization strategy. Even though intfer uses DashQ INT2, the
+     methodology (measure per-layer sensitivity) is transferable.
+   - *Effort:* Medium. Requires understanding intfer's quantization pipeline.
+
+2. **GDN Kernels (Conv + Norm + Recurrence)** (`upstream/libavx/avx_gdn.cpp:1`)
+   - *Upstream:* AVX-based GDN kernels: conv1d, L2 norm, gated delta recurrence.
+     Multiple variants (gdn_conv, gdn_norm, gdn_recurrent).
+   - *Intfer match:* `intfer/src/ssm/` GDN implementation. Need to verify fusion level.
+   - *Transferable:* GDN kernel patterns (conv + norm + recurrence) are transferable
+     even though AVX is CPU-only. The algorithmic structure informs GPU kernels.
+   - *Effort:* Medium. Requires adapting to GPU kernel format.
+
+3. **Hadamard Transform** (`upstream/libavx/avx_had.h:1`)
+   - *Upstream:* Hadamard transform implementation for rotations.
+   - *Intfer match:* `intfer/src/spinquant.cpp` has Hadamard. Compare implementations.
+   - *Transferable:* Exact FWHT implementation with sign patterns. Could verify
+     intfer's Hadamard correctness against this reference.
 
 ### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
-1. **Memory Swapping / Paging (`upstream/libr3d/`, `upstream/libr4d/`)**
-   - *Upstream:* GPU memory paging and swapping mechanisms to fit larger models.
-   - *Rejection reason:* 27B DashQ INT2 fits within 2x B580 VRAM without paging; adding swap overhead degrades decode latency.
+
+1. **Window Residency (Sparse-Attention KV Paging)** (`upstream/README.md:1`)
+   - *Upstream:* Pages KV blocks in/out of VRAM based on QSA indexer selections.
+     Sink + tail stay resident, middle is cold (host RAM).
+   - *Rejection reason:* 27B Qwen3.8 is dense attention (not QSA/sparse). Window
+     residency is specific to sparse-attention models (Qwen3.8-Flash-Next). Not
+     applicable to dense 27B. However, the general idea of selective KV residency
+     could inform future memory management.
+
+2. **KV Autoquant Decisions** (`upstream/kv_autoquant.cpp`)
+   - *Upstream:* Per-layer quantization noise floor measurement.
+   - *Transferable:* Methodology is transferable but implementation is CPU/AVX-specific.
+
+3. **Multi-Model Serving (RadianceSwap)** (`upstream/RadianceSwap/README.md`)
+   - *Upstream:* Model lifecycle management (cold/prepared/active), VRAM sharing
+     between models, process-wide sequencer for all-reduces.
+   - *Rejection reason:* intfer focuses on single-model serving. Multi-model
+     serving is a different use case. But the model lifecycle pattern (cold ->
+     prepared -> active) could inform intfer's model loading.
 
 ### Disposition
-- Status: REVIEWED
-- Action: Documented in `docs/engines/analyzed/RadianceMemory.txt` and `docs/engines/analyzed/RadianceSwap.txt`, appended to `TODO_EXTRA.md`, added to `survey_dispositions.txt`, removed from `SOURCES.txt`.
+- Status: REVIEWED (comprehensive)
+- Action: Updated analyzed file with deep code inspection. Candidates appended to TODO.md/TODO_EXTRA.md.

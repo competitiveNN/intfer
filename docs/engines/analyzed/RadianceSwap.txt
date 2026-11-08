@@ -1,16 +1,53 @@
-Analyzed source: Code000-211/RadianceMemory & RadianceSwap
-Local clones: upstream_clones/RadianceMemory, upstream_clones/RadianceSwap
-Date reviewed: 2026-11-08
+Analyzed source: Code000-211/RadianceSwap
+Local clone: upstream_clones/RadianceSwap
+Date reviewed: 2026-11-08 (comprehensive re-review per updated guidelines)
 
 ### Summary of Engine Architecture
-RadianceMemory: Memory management and allocation system for inference.
-RadianceSwap: GPU memory swapping/paging system for large models.
+RadianceSwap: multi-model serving for Radiance. One process, one endpoint, several models
+sharing GPU group. Models load on first request, unload when idle, hand VRAM to each other.
+Model lifecycle: cold -> prepared -> active -> deactivating. Process-wide sequencer for
+all-reduces across models.
+
+### Deep Code Inspection Findings
+
+Explored: README.md, docs/, libhalo/, libquant/.
+
+Key patterns found:
+- Model lifecycle: cold (nothing loaded) -> prepared (weights in host RAM) -> active
+  (serving) -> deactivating (VRAM freed, weights kept) -> prepared/cold.
+- Process-wide sequencer: gives all models' all-reduces one order on every rank.
+  Prevents blocking between models.
+- VRAM sharing: models hand VRAM to each other while running.
+- Host RAM budget: LRU eviction of prepared models when host RAM is full.
+- Weight loading: reads model from disk (cold) or host RAM (prepared).
+
+### Candidates for TODO.md (Directly helps 27B DashQ INT2 on 2x B580)
+
+1. **Process-Wide All-Reduce Sequencer** (RadianceSwap README)
+   - *Upstream:* Process-wide sequencer gives all models' all-reduces one order on
+     every rank. Prevents blocking between concurrent models.
+   - *Intfer match:* `intfer/src/` all-reduce implementation. Need to verify if
+     intfer has similar sequencing for TP2.
+   - *Transferable:* The all-reduce ordering pattern could inform intfer's TP2
+     collective communication. Even for single-model serving, ordered all-reduces
+     prevent deadlocks.
+   - *Effort:* Low-Medium. Requires understanding intfer's collective communication.
 
 ### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
-1. **Memory Swapping / Paging (`upstream/libr3d/`, `upstream/libr4d/`)**
-   - *Upstream:* GPU memory paging and swapping mechanisms to fit larger models.
-   - *Rejection reason:* 27B DashQ INT2 fits within 2x B580 VRAM without paging; adding swap overhead degrades decode latency.
+
+1. **Multi-Model Serving Lifecycle** (RadianceSwap README)
+   - *Upstream:* Model lifecycle management (cold/prepared/active/deactivating).
+     VRAM sharing between models. Host RAM budget with LRU.
+   - *Rejection reason:* intfer focuses on single-model serving (27B DashQ INT2).
+     Multi-model serving is a different use case. But the lifecycle pattern
+     (cold -> prepared -> active) could inform intfer's model loading/unloading.
+
+2. **Dynamic VRAM Sharing** (RadianceSwap README)
+   - *Upstream:* Models hand VRAM to each other while running. No process restart
+     needed for model switching.
+   - *Rejection reason:* Not applicable to single-model serving. But the VRAM
+     handoff mechanism could inform intfer's memory management.
 
 ### Disposition
-- Status: REVIEWED
-- Action: Documented in `docs/engines/analyzed/RadianceMemory.txt` and `docs/engines/analyzed/RadianceSwap.txt`, appended to `TODO_EXTRA.md`, added to `survey_dispositions.txt`, removed from `SOURCES.txt`.
+- Status: REVIEWED (comprehensive)
+- Action: Updated analyzed file with deep code inspection. Candidates appended to TODO.md/TODO_EXTRA.md.

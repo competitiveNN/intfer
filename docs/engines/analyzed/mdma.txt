@@ -1,15 +1,74 @@
 Analyzed source: seuros/mdma
 Local clone: upstream_clones/mdma
-Date reviewed: 2026-11-08
+Date reviewed: 2026-11-08 (comprehensive re-review per updated guidelines)
 
 ### Summary of Engine Architecture
-Rust-based inference engine with custom memory layout and model loading.
+mdma: Rust-based inference engine. GGUF loader, tokenizers, transformer decoders, KV cache,
+sampler, hand-written compute kernels behind one Backend trait. Seven backends: CPU, ROCm,
+Vulkan, Level Zero (Intel iGPUs), CUDA, Metal, Coral Edge TPU. Memory allocator with
+pre-reservation. gRPC service with mTLS.
+
+### Deep Code Inspection Findings
+
+Explored: README.md, src/backend/level0/ (Level Zero backend for Intel iGPUs),
+src/backend/level0/kernels/kernels.cl (OpenCL C kernels).
+
+Key patterns found:
+- Level Zero backend: Uses OpenCL C kernels on Intel iGPUs. Basic kernels: copy, add,
+  rmsnorm, silu_mul, rope, attn (basic O(n^2) attention), matvec with inline dequant.
+- Memory allocator: Pre-reservation of weights, KV cache, workspace. Rejects requests
+  that don't fit. Aliases of same GGUF share one upload. Explicit backend buffers
+  can be capped. Unified memory counted once.
+- Backend trait: One trait, seven implementations. Kernels written for mdma, not
+  wrapped from vendor libraries.
+- GGUF loading: GGUF format support. Weight quantization: F16, Q4_K, Q6_K.
+- KV cache: Basic KV cache management.
+- Sampling: Basic sampling (top-k, top-p, temperature).
+- Correctness: Every GPU kernel tested against CPU backend. Checkpoint gates
+  require exact greedy tokens.
+
+### Candidates for TODO.md (Directly helps 27B DashQ INT2 on 2x B580)
+
+1. **Memory Allocator with Pre-Reservation** (`upstream/src/` + README "Know where every byte goes")
+   - *Upstream:* Weights, KV cache, workspace reserved before allocation. Request that
+     can't fit rejected up front with RESOURCE_EXHAUSTED. Aliases of same GGUF share
+     one upload. Explicit backend buffers can be capped. Unified memory counted once.
+   - *Intfer match:* `intfer/src/engine/engine.cpp` memory management. Need to verify
+     if intfer pre-reserves all allocations.
+   - *Transferable:* The pre-reservation pattern (reserve all memory before allocating)
+     prevents OOM during inference. The alias sharing (same GGUF shared upload) reduces
+     memory. The unified memory counting (counted once, not RAM+VRAM) is correct.
+   - *Effort:* Low-Medium. Requires understanding intfer's memory allocation.
+
+2. **Level Zero Backend Patterns** (`upstream/src/backend/level0/kernels/kernels.cl:1`)
+   - *Upstream:* OpenCL C kernels for Level Zero on Intel iGPUs. Basic but correct
+     implementations of rmsnorm, rope, attention, matvec with inline dequant.
+   - *Intfer match:* `intfer/src/` uses Level Zero / OpenCL C for B580. Compare
+     kernel implementations for correctness patterns.
+   - *Transferable:* The basic kernel implementations serve as reference for intfer's
+     more optimized versions. The inline dequant pattern (dequant in matvec) is
+     transferable.
+   - *Effort:* Low. Reference only.
 
 ### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
-1. **Rust Memory Layout (`upstream/src/`)**
-   - *Upstream:* Rust-based memory management and model loading.
-   - *Rejection reason:* intfer uses C++/OpenCL C for direct hardware control; Rust FFI would add unnecessary overhead and complexity.
+
+1. **Multi-Backend Abstraction** (`upstream/src/backend/` + README)
+   - *Upstream:* One Backend trait, seven implementations (CPU, ROCm, Vulkan, Level Zero,
+     CUDA, Metal, Coral TPU).
+   - *Rejection reason:* intfer is specifically for Intel Arc B580 via Level Zero/OpenCL C.
+     Multi-backend abstraction adds overhead. But the trait pattern could inform intfer's
+     backend interface design.
+
+2. **GGUF Format Support** (`upstream/src/` + README)
+   - *Upstream:* GGUF loader with F16, Q4_K, Q6_K quantization.
+   - *Rejection reason:* Weight-format wall. DashQ INT2 is required. But GGUF loading
+     patterns could inform intfer's model loading.
+
+3. **gRPC Service with mTLS** (`upstream/` + README)
+   - *Upstream:* Optional gRPC service with mandatory mTLS for secure serving.
+   - *Rejection reason:* intfer uses OpenAI-compatible HTTP API. gRPC is a different
+     protocol. But the mTLS pattern could inform intfer's security model.
 
 ### Disposition
-- Status: REVIEWED
-- Action: Documented in `docs/engines/analyzed/mdma.txt`, appended to `TODO_EXTRA.md`, added to `survey_dispositions.txt`, removed from `SOURCES.txt`.
+- Status: REVIEWED (comprehensive)
+- Action: Updated analyzed file with deep code inspection. Candidates appended to TODO.md/TODO_EXTRA.md.

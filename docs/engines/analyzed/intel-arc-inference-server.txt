@@ -1,21 +1,102 @@
 Analyzed source: urakozz/intel-arc-inference-server
 Local clone: upstream_clones/intel-arc-inference-server
-Date reviewed: 2026-11-08
+Date reviewed: 2026-11-08 (comprehensive re-review per updated guidelines)
 
 ### Summary of Engine Architecture
 Level Zero + OpenCL C engine built specifically for Intel Arc B70 / B580 hardware.
-Implements pipeline parallel (--parallel pp) with peer-to-peer handoff via system-scope atomic flags across devices (spec 16 §2 option b), decode attention v2 at depth, fused flash attention prefill, W4A16 int4 weights, MTP & DFlash drafters across split, and prefix caching to pinned host RAM.
+Same model family as intfer target: Qwen3.8-27B (dense, 48 GDN + 16 attention layers).
+Implements: PP2 with peer-to-peer handoff via system-scope atomic flags, decode attention v2
+at depth (ppw stride), fused flash attention prefill, W4A16 int4 weights with Hadamard-rotated
+int8 prefill (spec 5), int8 KV cache with Hadamard rotation (rotkv), MTP & DFlash drafters
+across split, prefix cache to pinned host RAM, captured decode list (774 kernels), GDN step
+with 16x16x16 tile coalescing, top-k sampling, memory planning.
 
 ### Candidates for TODO.md (Directly helps 27B DashQ INT2 on 2x B580)
-1. **PP2 Peer Handoff via System-Scope Atomics (`upstream/src/kernels/pp_handoff.cl:1`)**
-   - *Upstream:* Uses peer writes and system-scope acquire/release loads (`memory_scope_all_svm_devices`) to hand off residual and norm sums between device 0 and device 1.
-   - *Intfer match:* `intfer/src/kernels/pp_handoff.cl` (already implemented or references this pattern).
+
+1. **PP2 Peer Handoff via System-Scope Atomics** (`upstream/src/kernels/pp_handoff.cl:1`)
+   - *Upstream:* Peer writes + system-scope acquire/release loads (`memory_scope_all_svm_devices`)
+     for residual + norm sums handoff between device 0 and device 1. Two entry points:
+     pp_send (last launch dev0) and pp_recv (first launch dev1). Bounded spin with stamp check.
+   - *Intfer match:* `intfer/src/engine/engine.cpp:4154` uses SYCL for pp_handoff_stage.
+     The upstream uses Level Zero / OpenCL C system-scope atomics directly. The algorithmic
+     pattern (peer write + system-scope flag + bounded spin + stamp) is transferable.
+   - *Effort:* Medium. Requires L0/OpenCL C path in intfer's engine.
+
+2. **Decode Attention v2 at Depth** (`upstream/src/kernels/attn_v2.cl:1`)
+   - *Upstream:* Per-row stride (ppw = max(64, roundup64(ceil(L/TGT))), TGT=32). Grid (4 kv heads, TGT),
+     partial table [24][TGT][M][258]. No max_len-dependent code. Batch rows support (BATCH_ROWS).
+     K by two sub-group block reads per row, V by one 2D block read per sub-group per wave.
+   - *Intfer match:* `intfer/src/attention/flash_attention.cpp` has flash_attention_forward_int8_kv.
+     The ppw stride pattern and partial-table approach are transferable for deep-context decode.
+   - *Effort:* Medium. Requires adapting to intfer's SYCL/OpenCL C kernel format.
+
+3. **Int8 KV Cache with Hadamard Rotation (rotkv)** (`upstream/src/common/kv8.h:1`)
+   - *Upstream:* R = H_256 · diag(s) / 16. rotate(x) = xR, unrotate(y) = yR^T. Per-row int8
+     quantization with fp16 scale. FWHT in-place, stages h=1,2,...,128. Signs from torch's
+     hadamard(256, 0). Quantiser divides by ROUNDED scale. Head_dim 128 variant (K2) with
+     power-of-two scales.
+   - *Intfer match:* `intfer/src/attention/flash_attention.cpp` has groupwise-INT8 KV cache but
+     no Hadamard rotation. `intfer/src/spinquant.cpp` has Hadamard but for weight rotation,
+     not KV cache.
+   - *Transferable:* The rotkv scheme (Hadamard + signs + quantization) can improve intfer's
+     int8 KV cache quality. The exact bit-level specification in kv8.h is directly reusable.
+   - *Effort:* Medium. Requires implementing FWHT + signs in intfer's KV cache path.
+
+4. **Fused Flash Attention Prefill** (`upstream/src/kernels/prefill/pf_flash_attn.cl:1`)
+   - *Upstream:* Fused flash attention for prefill, spec 6. Handles context up to 131072 tokens.
+   - *Intfer match:* `intfer/src/attention/flash_attention.cpp` has flash attention but prefill
+     path may differ.
+   - *Effort:* Medium. Requires comparing against intfer's prefill attention.
+
+5. **GDN Step Tiling (16x16x16, coalescing, no atomics)** (`upstream/src/kernels/gdn_step.cl:1`)
+   - *Upstream:* Grid (48 heads, 4 chunks), WG 256 = 16 subgroups of 16. State tile 8x2 per
+     work-item (16 fp32). Coalescing via k-major state layout. No atomics (columns independent
+     under rank-1 update). Fixed reduction trees (stride 8,4,2,1). Ring ownership for conv.
+   - *Intfer match:* `intfer/src/ssm/` or similar for GDN. Need to check if intfer has GDN.
+   - *Transferable:* The tiling strategy, coalescing pattern, and reduction tree design are
+     directly transferable for intfer's GDN kernels.
+   - *Effort:* Medium-High. Requires adapting to intfer's kernel format.
+
+6. **Prefix Cache to Pinned Host RAM** (`upstream/src/runtime/buffers.cc` + `pipeline_engine.cc`)
+   - *Upstream:* Every prefill written through to pinned host store. Restore instead of
+     re-prefilling. Spec 7. Up to 32 GiB.
+   - *Intfer match:* `intfer/src/engine/engine.cpp` has prefix cache (FleetPrefixCache).
+     Already shipped. Verify if pinned host RAM pattern matches.
+   - *Effort:* Low (verify alignment).
+
+7. **Captured Decode List** (774 kernels, frozen args, no host decisions)
+   - *Upstream:* Level Zero command list captured once, replayed per token. 19 modules.
+   - *Intfer match:* Check if intfer uses command list capture/replay.
+   - *Effort:* High. Requires L0 command list infrastructure.
+
+8. **Memory Planning** (`upstream/src/runtime/memory_plan.cc`, `buffer_sizes.cc`)
+   - *Upstream:* Detailed memory planning for weights, KV, decode state, prefill scratch.
+   - *Intfer match:* `intfer/src/engine/engine.cpp` has memory management.
+   - *Effort:* Medium. Compare approaches.
 
 ### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
-1. **W4A16 INT4 Quantization Kernels (`upstream/src/kernels/qwen4exp/`, `upstream/src/kernels/k2/`)**
-   - *Upstream:* Custom int4 weight quantization and dequantization kernels for Qwen 4-bit experiments.
-   - *Rejection reason:* 27B DashQ INT2 weight format is strictly required; alternate quant formats are out of scope for the primary path.
+
+1. **W4A16 INT4 Quantization Kernels** (`upstream/src/kernels/qwen4exp/`, `upstream/src/kernels/k2/`)
+   - *Upstream:* Custom int4 weight quantization and dequantization. Hadamard-rotated int8
+     prefill (spec 5): rebuilds per-channel int8 weights from g64 checkpoint on the fly.
+   - *Rejection reason:* 27B DashQ INT2 weight format is strictly required. However, the
+     Hadamard-rotated int8 prefill idea (converting int4 to int8 on-the-fly) could inform
+     future quantization strategies.
+
+2. **MTP Verify Row Selection** (`upstream/src/kernels/dflash/`, `upstream/src/runtime/dflash/`)
+   - *Upstream:* MTP head with K picked per request. Draft vocab subset (32k/64k/128k).
+     Row selection for verify.
+   - *Transferable:* MTP verify row selection pattern. intfer may already have MTP.
+   - *Effort:* Medium.
+
+3. **Top-k Sampling** (`upstream/src/kernels/draft_vocab.cl`, `upstream/src/kernels/argmax.cl`)
+   - *Upstream:* Fast top-k with draft vocab subset. ~4-5% faster MTP steps at 128k.
+   - *Transferable:* Top-k optimization patterns.
+
+4. **GDN Conv (causal_conv1d_update)** (`upstream/src/kernels/prefill/pf_gdn_conv.cl:1`)
+   - *Upstream:* Causal conv1d update for GDN layers. 48 of 64 layers.
+   - *Transferable:* Conv pattern for intfer's GDN.
 
 ### Disposition
-- Status: REVIEWED
-- Action: Documented in `docs/engines/analyzed/intel-arc-inference-server.txt`, appended to `TODO.md` and `TODO_EXTRA.md`, added to `survey_dispositions.txt`, removed from `SOURCES.txt`.
+- Status: REVIEWED (comprehensive)
+- Action: Updated analyzed file with deep code inspection. Candidates appended to TODO.md/TODO_EXTRA.md.

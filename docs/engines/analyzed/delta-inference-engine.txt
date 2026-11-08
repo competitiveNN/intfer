@@ -1,20 +1,65 @@
 Analyzed source: musicurgy/delta-inference-engine
 Local clone: upstream_clones/delta-inference-engine
-Date reviewed: 2026-11-08
+Date reviewed: 2026-11-08 (comprehensive re-review per updated guidelines)
 
 ### Summary of Engine Architecture
-SYCL and Metal inference engine supporting cross-platform acceleration. Contains SYCL kernel implementations and serving infrastructure.
+Windows/Linux CUDA/HIP inference engine for DeepSeek-V4.1-Flash (MoE, 552B params, 2-bit experts).
+Built on Strata/Xolotl. Expert streaming from SSD to pinned host memory. MTP speculative decoding.
+CUDA kernels for flash attention, GDN recurrence, QSA (q-sparse attention), MoE routing.
+
+### Deep Code Inspection Findings
+
+Explored: src/core/ (memory management, expert streaming, dense model, layer, MTP),
+src/kernels/cuda/ (flash attn, GDN, QSA, MoE routing, top-k), src/prefill/ (GDN scan).
+
+Key patterns found:
+- Expert streaming: FileExpertSource with pinned host memory (cudaHostAlloc), staging buffers,
+  complement arenas. Expert cache with LRU eviction. SSD-to-GPU expert loading.
+- QSA (q-sparse attention): topk_512 threshold search (not sort), deterministic, uses
+  kTopkMaxCells. qsa_score, qsa_select kernels.
+- GDN recurrence: STRATA_GDN_CONVL2 (conv + q/k L2 norm in one kernel), STRATA_GDN_SPLIT
+  (4 blocks per head), STRATA_GDN_PP (2 columns per lane). GDN conv + q/k L2 norm fusion.
+- MTP: coupled draft, verify, speculative decoding with acceptance tracking.
+- Memory: conversation_memory_admit, pinned host allocation, VRAM fitting.
 
 ### Candidates for TODO.md (Directly helps 27B DashQ INT2 on 2x B580)
-1. **SYCL Reduction & Norm kernels (`upstream/sycl/`)**
-   - *Upstream:* SYCL-based kernel implementations for normalization and reduction patterns.
-   - *Intfer match:* Verified `intfer/src/kernels/` uses Level Zero / OpenCL C directly for B580 XMX; SYCL layer wrappers not needed for direct L0/OpenCL execution.
+
+1. **GDN Conv + Q/K L2 Norm Fusion** (`upstream/src/kernels/cuda/` + `arch_defaults.cpp:26`)
+   - *Upstream:* STRATA_GDN_CONVL2 fuses conv1d + q/k L2 norm into one kernel. STRATA_GDN_SPLIT
+     splits GDN step over 4 blocks per head. STRATA_GDN_PP uses 2 columns per lane.
+   - *Intfer match:* `intfer/src/ssm/` or GDN kernels. Need to verify if intfer's GDN has
+     conv+norm fusion.
+   - *Transferable:* The fusion pattern (conv + norm in one kernel) reduces kernel launches.
+     The split strategy (4 blocks per head) improves parallelism.
+   - *Effort:* Medium. Requires adapting CUDA pattern to OpenCL C.
+
+2. **QSA Top-k Threshold Search** (`upstream/src/kernels/cuda/qsa.cu:291`)
+   - *Upstream:* topk_512 uses threshold search instead of sort. Deterministic, no sort,
+     uses kTopkMaxCells scratch. Reproduces ggml_top_k exactly.
+   - *Intfer match:* `intfer/src/sampling/` or top-k implementation. Need to verify.
+   - *Transferable:* Threshold-based top-k (not sort-based) is more efficient for large
+     vocabularies. The deterministic property is important for reproducibility.
+   - *Effort:* Medium. Requires adapting to intfer's kernel format.
 
 ### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
-1. **Metal / Multi-backend abstraction (`upstream/metal/`, `upstream/sycl/`)**
-   - *Upstream:* Multi-backend abstraction layer for Metal and SYCL.
-   - *Rejection reason:* intfer is specifically optimized for Intel Arc B580 via Level Zero / OpenCL C; Metal backend is not applicable.
+
+1. **Expert Streaming from SSD** (`upstream/src/core/expert_source.cpp:1`)
+   - *Upstream:* FileExpertSource with pinned host memory, staging buffers, complement arenas.
+     LRU expert cache. SSD-to-GPU expert loading with prefetch.
+   - *Rejection reason:* 27B is dense (not MoE). Expert streaming is MoE-specific.
+     However, the pinned host memory streaming pattern (cudaHostAlloc + staging) could
+     inform intfer's weight loading for large models.
+
+2. **MTP Coupled Draft** (`upstream/src/core/mtp.cpp`)
+   - *Upstream:* MTP speculative decoding with coupled draft, verify, acceptance tracking.
+   - *Transferable:* MTP verify row selection and acceptance tracking patterns.
+   - *Effort:* Medium.
+
+3. **Memory Planning with Pinned Host** (`upstream/src/core/dense_model.cpp:252`)
+   - *Upstream:* Weights that don't fit in VRAM go to pinned host memory. Memory plan
+     printed at startup. conversation_memory_admit for admission control.
+   - *Transferable:* Memory admission control pattern. intfer may already have this.
 
 ### Disposition
-- Status: REVIEWED
-- Action: Documented in `docs/engines/analyzed/delta-inference-engine.txt`, appended to `TODO_EXTRA.md`, added to `survey_dispositions.txt`, removed from `SOURCES.txt`.
+- Status: REVIEWED (comprehensive)
+- Action: Updated analyzed file with deep code inspection. Candidates appended to TODO.md/TODO_EXTRA.md.

@@ -255,3 +255,15 @@ gufo near-miss INTFER_MLP_PARTIAL_DOWN / INTFER_LA_OUT_TP2 | intfer's own TP=2 s
 # SURVEY -- seuros/mdma (github.com/seuros/mdma), 2026-11-08.
 # Cloned to upstream_clones/mdma.
 # VERDICT: REJECTED FOR ARCHITECTURE (Rust-based FFI overhead; intfer uses C++/OpenCL C for direct hardware control).
+
+# ============================================================================
+# COMPREHENSIVE RE-REVIEW (2026-11-08) — per updated guidelines
+# All 5 repos re-reviewed with deep code inspection. Previous shallow reviews
+# replaced with comprehensive analysis. Candidates appended to TODO.md/TODO_EXTRA.md.
+
+# intel-arc-inference-server: ACCEPTED (architecture + int8 KV rotation + GDN tiling + attention v2)
+# delta-inference-engine: PARTIALLY ACCEPTED (GDN fusion + QSA top-k transferable; MoE-specific parts to TODO_EXTRA)
+# int8-vllm: PARTIALLY ACCEPTED (Hadamard KV rotation + fused GDN + cooperative top-k + selective scan transferable)
+# RadianceMemory: PARTIALLY ACCEPTED (KV autoquant + GDN kernels + Hadamard reference transferable)
+# RadianceSwap: PARTIALLY ACCEPTED (all-reduce sequencer transferable; multi-model serving to TODO_EXTRA)
+# mdma: PARTIALLY ACCEPTED (memory pre-reservation + Level Zero reference transferable)

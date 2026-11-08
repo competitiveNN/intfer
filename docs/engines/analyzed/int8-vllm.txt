@@ -1,15 +1,86 @@
 Analyzed source: curvedinf/int8-vllm
 Local clone: upstream_clones/int8-vllm
-Date reviewed: 2026-11-08
+Date reviewed: 2026-11-08 (comprehensive re-review per updated guidelines)
 
 ### Summary of Engine Architecture
-vLLM fork exploring 8-bit and 4-bit weight quantization and custom quantization kernels (`csrc/`).
+vLLM fork for AMD MI100 (gfx908/CDNA1). Int8 is native dtype: GPTQ 8-bit weights,
+int8_block_g128 KV cache, AITER W8A8 INT8 GEMMs. DFlash2 speculative decoding.
+Custom all-reduce, fused attention, cooperative/persistent top-k.
+
+### Deep Code Inspection Findings
+
+Explored: csrc/quantization/ (hadamard, marlin, awq, gptq, w8a8, fused_kernels),
+csrc/gdn/ (fused GDN decode), csrc/ (cooperative_topk, persistent_topk, sampler, topk),
+csrc/mamba/ (selective scan), csrc/attention/ (MLA, flash attn).
+
+Key patterns found:
+- Hadamard transform: hadacore/hadamard_transform_cuda.cu - Meta's Hadamard transform
+  for int8 KV cache rotation (similar to intel-arc-inference-server's rotkv).
+- Fused GDN decode: fused_gdn_decode_kernel.cu - fused gated delta net decode.
+- Cooperative top-k: cooperative_topk.cu + persistent_topk.cuh - persistent top-k
+  kernels that stay resident across calls.
+- Sampling: sampler.cu - top-k, top-p, temperature sampling.
+- Selective scan: mamba/selective_scan_fwd.cu - Mamba/SSM selective scan.
+- Cache kernels: cache_kernels.cu, cache_kernels_fused.cu - KV cache management,
+  block tables, copy-on-write.
+- Quantization: marlin/, gptq/, awq/ - various quantization formats (weight-format wall).
+- NVFP4 KV cache: nvfp4_kv_cache_kernels.cu - NVFP4 quantized KV cache.
+
+### Candidates for TODO.md (Directly helps 27B DashQ INT2 on 2x B580)
+
+1. **Hadamard Transform for Int8 KV Cache** (`upstream/csrc/quantization/hadamard/hadacore/hadamard_transform_cuda.cu:1`)
+   - *Upstream:* Meta's Hadamard transform implementation (from applied-ai). Used for
+     int8 KV cache rotation (similar to intel-arc-inference-server's rotkv scheme).
+   - *Intfer match:* `intfer/src/spinquant.cpp` has Hadamard for weight rotation.
+     `intfer/src/attention/flash_attention.cpp` has int8 KV cache but no Hadamard rotation.
+   - *Transferable:* The Hadamard transform algorithm (FWHT) is directly transferable.
+     intfer could apply it to KV cache for better int8 quantization quality.
+   - *Effort:* Medium. Requires adapting CUDA kernel to OpenCL C.
+
+2. **Fused GDN Decode Kernel** (`upstream/csrc/gdn/fused_gdn_decode_kernel.cu:1`)
+   - *Upstream:* Fused gated delta net decode kernel. Combines GDN recurrence + conv +
+     norm + output projection in one kernel.
+   - *Intfer match:* `intfer/src/ssm/` or GDN kernels. Need to verify fusion level.
+   - *Transferable:* The fusion pattern (GDN recurrence + conv + norm) reduces kernel
+     launches. intfer's GDN may benefit from similar fusion.
+   - *Effort:* Medium-High. Requires understanding intfer's GDN implementation.
+
+3. **Cooperative/Persistent Top-k** (`upstream/csrc/cooperative_topk.cu:1`, `upstream/csrc/persistent_topk.cuh:1`)
+   - *Upstream:* Persistent top-k kernels that stay resident across calls. Cooperative
+     execution across thread blocks. Overflow handling.
+   - *Intfer match:* `intfer/src/sampling/` top-k. Need to verify if persistent.
+   - *Transferable:* Persistent top-k (keeping kernel state across calls) reduces
+     launch overhead. Cooperative execution improves throughput.
+   - *Effort:* Medium. Requires adapting to OpenCL C.
+
+4. **Selective Scan (Mamba/SSM)** (`upstream/csrc/mamba/selective_scan_fwd.cu:1`)
+   - *Upstream:* Mamba/SSM selective scan forward pass. CUDA implementation with
+     parallel scan.
+   - *Intfer match:* `intfer/src/ssm/` may have SSM scan. Need to verify.
+   - *Transferable:* Parallel scan algorithm for SSM recurrence. Could inform intfer's
+     GDN scan implementation.
+   - *Effort:* Medium-High.
 
 ### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
-1. **vLLM Quantization Kernels (`upstream/csrc/quantization/`)**
-   - *Upstream:* Custom quantization kernels for int8/int4 weights in vLLM.
-   - *Rejection reason:* 27B DashQ INT2 weight format is strictly required; standard vLLM int8/int4 quantization layouts are incompatible.
+
+1. **Marlin Quantization** (`upstream/csrc/quantization/marlin/`)
+   - *Upstream:* Marlin W4A16 quantization kernels. Fast int4 GEMM.
+   - *Rejection reason:* Weight-format wall. DashQ INT2 is required. But Marlin's
+     GEMM tiling strategy could inform intfer's GEMM design.
+
+2. **NVFP4 KV Cache** (`upstream/csrc/nvfp4_kv_cache_kernels.cu`)
+   - *Upstream:* NVFP4 quantized KV cache kernels.
+   - *Rejection reason:* NVFP4 format not applicable to DashQ INT2. But the
+     quantization-on-the-fly pattern is transferable.
+
+3. **Cache Management (Block Tables, Copy-on-Write)** (`upstream/csrc/cache_kernels.cu`)
+   - *Upstream:* KV cache block management, block tables, copy-on-write, prefix caching.
+   - *Transferable:* Block table management and copy-on-write patterns for prefix cache.
+
+4. **Sampling (Top-k, Top-p, Temperature)** (`upstream/csrc/sampler.cu`)
+   - *Upstream:* Comprehensive sampling with top-k, top-p, temperature, min-p.
+   - *Transferable:* Sampling algorithm patterns. intfer may already have these.
 
 ### Disposition
-- Status: REVIEWED
-- Action: Documented in `docs/engines/analyzed/int8-vllm.txt`, appended to `TODO_EXTRA.md`, added to `survey_dispositions.txt`, removed from `SOURCES.txt`.
+- Status: REVIEWED (comprehensive)
+- Action: Updated analyzed file with deep code inspection. Candidates appended to TODO.md/TODO_EXTRA.md.
