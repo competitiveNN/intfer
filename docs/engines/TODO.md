@@ -22,7 +22,7 @@ path on 2x Arc B580. Ordered roughly by effort.
 - [study complete] SYCL kernel study from Speedy (fused GDN, native flash attention, KV q4/q8, rope) —
   study only; GGUF quant types differ from DashQ INT2. Effort M.
 
-- [done] Pipeline parallel 2 via coarse layer split (arcint LLAMA_SPLIT_MODE_LAYER) — no allreduce,
+- [done] Pipeline parallel 2 via coarse layer split (Strata-rdna3 LLAMA_SPLIT_MODE_LAYER) — no allreduce,
   activation handoff only; suits the no-P2P 2xB580 box; second priority after TP2. Partition the
   48 GDN layers by range. Effort L. PP code implemented (is_pipeline_parallel, enable_pipeline_parallel,
   pp_device_for_layer, pp_stage_for_layer, pp_handoff_stage); opt-in via INTFER_PIPELINE_PARALLEL.
