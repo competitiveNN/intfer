@@ -11654,8 +11654,13 @@ int main(int argc, char** argv){
   if (!std::getenv("INTFER_DPAS48_WG")) {
     setenv("INTFER_DPAS48_WG", "32", 0);
   }
-  if (!std::getenv("INTFER_DPAS48_FOLD")) {
-    setenv("INTFER_DPAS48_FOLD", "1", 0);
+  // INTFER_DPAS48_FOLD default OFF on B580: row-fold hoist failed value-identity
+  // on physical hardware (dpas_fold_probe). Opt-in via INTFER_DPAS48_FOLD=1.
+  // INTFER_NO_TILE_SCHED=1: disable work-stealing tile scheduler on B580;
+  // it caused E4 kernel mismatch (R=1 vs R=2 bit-identity failure). Opt-in
+  // to work-stealing by unsetting INTFER_NO_TILE_SCHED.
+  if (!std::getenv("INTFER_NO_TILE_SCHED")) {
+    setenv("INTFER_NO_TILE_SCHED", "1", 0);
   }
   // INTFER_DRAFT_ASYNC_DOUBLE_BUFFER=1: two-slot double buffering lets the
   // draft producer work on request N+1 while consumer processes request N.

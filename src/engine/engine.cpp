@@ -397,12 +397,12 @@ bool dpas_preq_enabled() {
   return (env == nullptr || env[0] != '1');
 }
 
-// DPAS row-fold hoist: default ON. Pure work hoist — exact int32 sums of
-// the int8 activation codes moved out of the tile loop, cannot change results.
-// Opt-out via INTFER_NO_DPAS48_FOLD=1.
+// DPAS row-fold hoist: default OFF on B580. Failed value-identity on physical
+// hardware (dpas_fold_probe). Opt-in via INTFER_DPAS48_FOLD=1; kill switch
+// INTFER_NO_DPAS48_FOLD=1 retained for explicit opt-out.
 bool dpas_fold_enabled() {
-  const char* env = std::getenv("INTFER_NO_DPAS48_FOLD");
-  return (env == nullptr || env[0] != '1');
+  const char* env = std::getenv("INTFER_DPAS48_FOLD");
+  return (env != nullptr && env[0] == '1');
 }
 
 // INTFER_WAVE_LAUNCH_FUSE: fuse a wave's independent GEMMs into one launch per
