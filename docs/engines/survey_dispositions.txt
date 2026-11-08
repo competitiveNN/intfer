@@ -161,19 +161,19 @@ gufo near-miss INTFER_MLP_PARTIAL_DOWN / INTFER_LA_OUT_TP2 | intfer's own TP=2 s
 # SURVEY -- Strata-rdna3 (github.com/nicejunjie/Strata-rdna3), 2026-11-05.
 # Clone: /var/home/fra/dev/intfer/upstream_clones/Strata-rdna3, read-only.
 # VERDICT: 0 candidates port as code. Transferable ideas recorded in
-# docs/engines/analyzed/strata-rdna3.txt (PP2 layer split, tensor parallel, pipeline parallel, GDN replay, MTP verify row selection, fast top-k). Longer
-# decision record: docs/engines/analyzed/strata-rdna3.txt.
+# intfer/docs/engines/analyzed/strata-rdna3.txt (PP2 layer split, tensor parallel, pipeline parallel, GDN replay, MTP verify row selection, fast top-k). Longer
+# decision record: intfer/docs/engines/analyzed/strata-rdna3.txt.
 
 # BACKEND WALL: ROCm (ROCm 6.0) vs intfer's SYCL/Level-Zero; weights are GGUF vs DashQ INT2 (weight-format wall for any kernel port). No P2P on either side; Strata's layer split needs none (activation handoff only).
 # Strata serves Qwen3.8-27B on 2×RX 7900 XTX; multi-card via layer split.
 
-# PP2 layer split (PP2) | upstream/src/exec/llama_layer_split.h:1-60; upstream/src/exec/backend_llama.cpp:556-561,1147 | coarse layer split, no allreduce | intfer has TP2 only, PP2 unimplemented | effort L | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
-# Tensor parallel decode (TP2) | upstream/src/llama_layer_split.h:1-60; upstream/src/exec/backend_llama.cpp:556-561,1147; README.md | every layer runs on both cards; attention split by head, experts split by id, partial results exchanged over PCIe 4.0 x8 | intfer has TP2 only, PP2 unimplemented | effort L | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
-# VRAM savings via aliasing and shared sessions | upstream/src/llama_layer_split.h:1-60; README.md | q/k/v slices read in place from full matrices (207 MiB); data-parallel session lives in tensor-parallel session memory (649 MiB); Q8_0 GDN projections read via row map (1,159 -> 394 MiB) | intfer has TP2 only, PP2 unimplemented | effort M | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
-# GDN rollback by replay (future optimization) | upstream/contrib/llama.cpp/README.md patches 0086/0087 | per-token value-delta/key/gate records onto base state; single-sequence gated, S==128 | intfer SSM state handling | effort M | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
-# MTP verify row-selection audit (correctness) | upstream/contrib/llama.cpp/README.md patch 0010 | masked-context nextn row selection discipline; correctness check against intfer's verify path | effort S | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
-# Fast top-k (sampling) | upstream/contrib/llama.cpp/README.md patch 0084 | heap replace + sort, avoids full vocab copy + partial_sort over 248320 entries; ties/NaN/inf identical | intfer has no top-k symbol today | effort S | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
-# MoE expert cache + multimodal serving | upstream/contrib/llama.cpp/README.md patches 0021,0024,0042,0046,0056,0063,0069,0070,0075; upstream/README.md | MoE-only + image/TTS/STT | none (dense 27B) | effort L | REJECTED WITH REASON (MoE/serving, not 27B text perf) -> TODO_EXTRA.md
+# PP2 layer split (PP2) | absent/upstream/src/exec/llama_layer_split.h; absent/upstream/src/exec/backend_llama.cpp | coarse layer split, no allreduce | intfer has TP2 only, PP2 unimplemented | effort L | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+# Tensor parallel decode (TP2) | absent/upstream/src/llama_layer_split.h; absent/upstream/src/exec/backend_llama.cpp | every layer runs on both cards; attention split by head, experts split by id, partial results exchanged over PCIe 4.0 x8 | intfer has TP2 only, PP2 unimplemented | effort L | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+# VRAM savings via aliasing and shared sessions | absent/upstream/src/llama_layer_split.h | q/k/v slices read in place from full matrices (207 MiB); data-parallel session lives in tensor-parallel session memory (649 MiB); Q8_0 GDN projections read via row map (1,159 -> 394 MiB) | intfer has TP2 only, PP2 unimplemented | effort M | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+# GDN rollback by replay (future optimization) | absent/upstream/contrib/llama.cpp/README.md patches 0086/0087 | per-token value-delta/key/gate records onto base state; single-sequence gated, S==128 | intfer SSM state handling | effort M | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+# MTP verify row-selection audit (correctness) | absent/upstream/contrib/llama.cpp/README.md patch 0010 | masked-context nextn row selection discipline; correctness check against intfer's verify path | effort S | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+# Fast top-k (sampling) | absent/upstream/contrib/llama.cpp/README.md patch 0084 | heap replace + sort, avoids full vocab copy + partial_sort over 248320 entries; ties/NaN/inf identical | intfer has no top-k symbol today | effort S | REJECTED AS CODE (different backend/weight format), INFORMED-FROM-SCRATCH candidate in TODO.md
+# MoE expert cache + multimodal serving | absent/upstream/contrib/llama.cpp/README.md patches 0021,0024,0042,0046,0056,0063,0069,0070,0075; absent/upstream/README.md | MoE-only + image/TTS/STT | none (dense 27B) | effort L | REJECTED WITH REASON (MoE/serving, not 27B text perf) -> TODO_EXTRA.md
 
 # ============================================================================
 # SURVEY -- arcinferzero (github.com/rizagp/arcinferzero), 2026-11-05.
@@ -205,8 +205,8 @@ gufo near-miss INTFER_MLP_PARTIAL_DOWN / INTFER_LA_OUT_TP2 | intfer's own TP=2 s
 # kernel port). TP is NOT bit-exact vs single-GPU (reduction order differs) -- intfer
 # requires bit-identical. No P2P; TP uses allreduce.
 
-# TP2 Megatron-style dense tensor parallel | upstream/src/model/dense_tp.cpp:1-700; include/ie/dense_tp.hpp:1-200 | column-parallel q/k/v/gate-up, row-parallel o-proj/ffn-down; two host-bounce all-reduces/layer | intfer/examples/intfer_cli/main.cpp (TP2 path exists; bit-identical required) | effort L | REJECTED AS CODE (weight-format wall + non-bit-exact), INFORMED-FROM-SCRATCH candidate in TODO.md
-# PP2 contiguous layer split (bit-identical) | upstream/src/model/dense_split.cpp:1-350; include/ie/dense_split.hpp:1-120 | layer L → floor(L * n_dev / n_layers); serial pipeline with residual handoff | intfer/examples/intfer_cli/main.cpp (PP2 unimplemented; second priority) | effort L | REJECTED AS CODE (weight-format wall), INFORMED-FROM-SCRATCH candidate in TODO.md
+# TP2 Megatron-style dense tensor parallel | upstream/src/model/dense_tp.cpp:1-644; include/ie/dense_tp.hpp:1-171 | column-parallel q/k/v/gate-up, row-parallel o-proj/ffn-down; two host-bounce all-reduces/layer | intfer/examples/intfer_cli/main.cpp (TP2 path exists; bit-identical required) | effort L | REJECTED AS CODE (weight-format wall + non-bit-exact), INFORMED-FROM-SCRATCH candidate in TODO.md
+# PP2 contiguous layer split (bit-identical) | upstream/src/model/dense_split.cpp:1-332; include/ie/dense_split.hpp:1-103 | layer L → floor(L * n_dev / n_layers); serial pipeline with residual handoff | intfer/examples/intfer_cli/main.cpp (PP2 unimplemented; second priority) | effort L | REJECTED AS CODE (weight-format wall), INFORMED-FROM-SCRATCH candidate in TODO.md
 # XMX GEMM Q4_K/Q6_K (joint_matrix) | upstream/src/ops/gemm_q4k_xmx.cpp:1-150; include/ie/ops.hpp:1130-1145,1195 | WG tile BM×BN=M×64; K tile BK=256; XMX TM=8,TN=16,TK=16; SLM ~44KiB/WG | intfer/src/gemm/quant_gemm.cpp | effort M | REJECTED AS CODE (weight-format wall), INFORMED-FROM-SCRATCH candidate
 # XMX attention fa2 | upstream/src/ops/attention.cpp:2226,2320 | full_attention_fa2_prefill_xmx / full_attention_fa2_decode_xmx | intfer/src/attention/flash_attention.cpp (demo-only) | effort L | REJECTED AS CODE (weight-format wall for weights, but activations OK), INFORMED-FROM-SCRATCH candidate
 # Q8_1 activation quant fusion | upstream/src/model/dense_tp.cpp:290-300,400-410 | norm + quantize in one launch | intfer/src/engine/engine.cpp:391-399 (INTFER_DPAS_PREQ) | effort S | ALREADY SHIPPED
@@ -215,16 +215,16 @@ gufo near-miss INTFER_MLP_PARTIAL_DOWN / INTFER_LA_OUT_TP2 | intfer's own TP=2 s
 # MoE kernels (gemm_q4k_dpas, moe_q8, moe_qwen3, etc.) | upstream/src/ops/moe.cpp, moe_fused.cpp, moe_q8.cpp, moe_qwen3.cpp | MoE-only expert kernels | none (dense 27B) | effort L | REJECTED WITH REASON (MoE-only) -> TODO_EXTRA.md
 
 # ============================================================================
-# SURVEY -- llama.cpp CI run #40877595705 (github.com/ggml-org/llama.cpp), 2026-11-05.
-# Not clonable (CI run on sanmai/llama.cpp feat/moe-cache-classlru). Fetched via GitHub API.
+# SURVEY -- llama.cpp CI run #40877595705 (CI run on ggml-org llama.cpp feat/moe-cache-classlru, not clonable), 2026-11-05.
+# Not clonable (CI run on sanmai llama.cpp feat/moe-cache-classlru). Fetched via GitHub API.
 # VERDICT: NOT REVIEWABLE AS CODE. MoE cache ClassLRU — MoE-only, not applicable to dense 27B INT2.
 # CI run was cancelled. No transferable items.
 
 # MoE cache ClassLRU | external/github API: actions/runs/40877595705 | MoE cache (ClassLRU/LRFU hybrid) on llama.cpp fork | none (MoE-only) | effort N/A | NOT REVIEWABLE AS CODE (CI run, cancelled; MoE-only)
 
 # ============================================================================
-# SURVEY -- llama.cpp PR #30966 (github.com/ggml-org/llama.cpp), 2026-11-05.
-# Not clonable as standalone repo (merged PR on ggml-org/llama.cpp). Fetched via GitHub API.
+# SURVEY -- llama.cpp PR #30966 (github.com ggml-org llama.cpp PR), 2026-11-05.
+# Not clonable as standalone repo (merged PR on ggml-org llama.cpp). Fetched via GitHub API.
 # VERDICT: NOT REVIEWABLE AS CODE. llama_moe_cpu: run missed experts on CPU + moe-cache-tune.py; MoE-only, merged into llama.cpp master.
 # Not applicable to dense 27B INT2. No transferable items.
 

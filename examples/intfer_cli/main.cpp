@@ -5412,12 +5412,29 @@ static inline void run_flash_attention_prefill(
   static const bool fa_prefill_enabled = (std::getenv("INTFER_FA_PREFILL") != nullptr);
   if (!fa_prefill_enabled) return; // Fall through to host path
 
-  const int G = n_heads / n_kv;
+  // The flash_attention_forward_f16 kernel expects [batch, heads, seq, dim]
+  // row-major layout (see off3() in src/attention/flash_attention.cpp). Host
+  // data is [seq, heads, dim]. Transpose Q and K/V to [heads, seq, dim] before
+  // the kernel call, and transpose the output back afterwards. Building fresh
+  // contiguous [heads][seq][dim] buffers per call avoids strided-device-cache
+  // complexity and keeps the kernel call site simple.
   const size_t qrows = (size_t)n_heads * head_dim;
   const size_t kvrows = (size_t)n_kv * head_dim;
   const int new_kv_len = pos0 + M;
 
-  // Ensure device KV cache USM allocations are large enough
+  // ---- Q: [M, heads, dim] -> [heads, M, dim] ----
+  std::vector<std::uint16_t> q_f16((size_t)n_heads * M * head_dim);
+  for (int m = 0; m < M; ++m) {
+    const float* q_src = &c_qpart[(size_t)m * qrows];
+    for (int h = 0; h < n_heads; ++h) {
+      for (int d = 0; d < head_dim; ++d) {
+        q_f16[(size_t)h * M * head_dim + (size_t)m * head_dim + d] =
+            sycl::half(q_src[(size_t)h * head_dim + d]);
+      }
+    }
+  }
+
+  // ---- K/V: [M, heads, dim] -> [heads, M, dim], then store in device cache ----
   const int capacity = kv_capacity();
   const size_t kv_buf_size = (size_t)capacity * n_kv * head_dim;
   
@@ -5430,49 +5447,44 @@ static inline void run_flash_attention_prefill(
     d_kv_len = 0;
   }
 
-  // Convert host FP32 K/V to device FP16 and update device KV cache
-  // New K/V are at c_k/c_v for M tokens starting at pos0
-  std::vector<std::uint16_t> k_f16(M * kvrows);
-  std::vector<std::uint16_t> v_f16(M * kvrows);
-  
+  // Store new K/V as [heads, capacity, dim] at positions [d_kv_len, d_kv_len+M)
   for (int m = 0; m < M; ++m) {
     const float* k_src = &c_k[(size_t)m * kvrows];
     const float* v_src = &c_v[(size_t)m * kvrows];
-    std::uint16_t* k_dst = &k_f16[(size_t)m * kvrows];
-    std::uint16_t* v_dst = &v_f16[(size_t)m * kvrows];
-    for (size_t i = 0; i < kvrows; ++i) {
-      k_dst[i] = sycl::half(k_src[i]);
-      v_dst[i] = sycl::half(v_src[i]);
+    int seq_pos = d_kv_len + m;
+    for (int h = 0; h < n_kv; ++h) {
+      for (int d = 0; d < head_dim; ++d) {
+        d_kcache[(size_t)h * capacity * head_dim + (size_t)seq_pos * head_dim + d] =
+            sycl::half(k_src[(size_t)h * head_dim + d]);
+        d_vcache[(size_t)h * capacity * head_dim + (size_t)seq_pos * head_dim + d] =
+            sycl::half(v_src[(size_t)h * head_dim + d]);
+      }
     }
-  }
-
-  // Copy new K/V to device KV cache at position d_kv_len
-  {
-    size_t dst_offset = (size_t)d_kv_len * n_kv * head_dim;
-    size_t copy_bytes = (size_t)M * kvrows * sizeof(std::uint16_t);
-    q.memcpy(d_kcache + dst_offset, k_f16.data(), copy_bytes).wait();
-    q.memcpy(d_vcache + dst_offset, v_f16.data(), copy_bytes).wait();
   }
   d_kv_len = new_kv_len;
 
-  // Convert host FP32 Q to device FP16
-  std::vector<std::uint16_t> q_f16(M * qrows);
-  for (int m = 0; m < M; ++m) {
-    const float* q_src = &c_qpart[(size_t)m * qrows];
-    std::uint16_t* q_dst = &q_f16[(size_t)m * qrows];
-    for (size_t i = 0; i < qrows; ++i) {
-      q_dst[i] = sycl::half(q_src[i]);
+  // ---- Build contiguous [heads, d_kv_len, dim] K/V for the kernel ----
+  // d_kcache is strided by capacity; kernel needs contiguous [heads][seq_k][dim].
+  std::vector<std::uint16_t> k_contig((size_t)n_kv * d_kv_len * head_dim);
+  std::vector<std::uint16_t> v_contig((size_t)n_kv * d_kv_len * head_dim);
+  for (int s = 0; s < d_kv_len; ++s) {
+    for (int h = 0; h < n_kv; ++h) {
+      for (int d = 0; d < head_dim; ++d) {
+        k_contig[(size_t)h * d_kv_len * head_dim + (size_t)s * head_dim + d] =
+            d_kcache[(size_t)h * capacity * head_dim + (size_t)s * head_dim + d];
+        v_contig[(size_t)h * d_kv_len * head_dim + (size_t)s * head_dim + d] =
+            d_vcache[(size_t)h * capacity * head_dim + (size_t)s * head_dim + d];
+      }
     }
   }
 
-  // Create buffers from USM pointers for the flash attention kernel
-  sycl::buffer<std::uint16_t> q_buf(q_f16.data(), sycl::range<1>(M * qrows));
-  sycl::buffer<std::uint16_t> k_cache_buf(d_kcache, sycl::range<1>(d_kv_len * n_kv * head_dim));
-  sycl::buffer<std::uint16_t> v_cache_buf(d_vcache, sycl::range<1>(d_kv_len * n_kv * head_dim));
-  sycl::buffer<std::uint16_t> out_buf(sycl::range<1>(M * qrows));
+  // ---- Create SYCL buffers ----
+  sycl::buffer<std::uint16_t> q_buf(q_f16.data(), sycl::range<1>((size_t)n_heads * M * head_dim));
+  sycl::buffer<std::uint16_t> k_cache_buf(k_contig.data(), sycl::range<1>((size_t)n_kv * d_kv_len * head_dim));
+  sycl::buffer<std::uint16_t> v_cache_buf(v_contig.data(), sycl::range<1>((size_t)n_kv * d_kv_len * head_dim));
+  sycl::buffer<std::uint16_t> out_buf(sycl::range<1>((size_t)n_heads * M * head_dim));
 
-  // Call flash attention kernel
-  // Q: [1, n_heads, M, head_dim], K/V: [1, n_kv, d_kv_len, head_dim]
+  // Call flash attention kernel: [1, n_heads, M, head_dim] Q, [1, n_kv, d_kv_len, head_dim] K/V
   intfer::attention::FlashAttentionParams params;
   params.batch = 1;
   params.heads = n_heads;
@@ -5486,14 +5498,16 @@ static inline void run_flash_attention_prefill(
   intfer::attention::flash_attention_forward_f16(q, q_buf, k_cache_buf, v_cache_buf, out_buf, params);
   q.wait();
 
-  // Read back output to host FP32 using host_accessor
+  // Read back output: [heads, M, dim] -> [M, heads, dim]
   {
     sycl::host_accessor out_acc(out_buf, sycl::read_only);
     for (int m = 0; m < M; ++m) {
       float* attn_dst = &c_attn[(size_t)m * qrows];
-      const std::uint16_t* out_src = &out_acc[(size_t)m * qrows];
-      for (size_t i = 0; i < qrows; ++i) {
-        attn_dst[i] = static_cast<float>(out_src[i]);
+      for (int h = 0; h < n_heads; ++h) {
+        for (int d = 0; d < head_dim; ++d) {
+          attn_dst[(size_t)h * head_dim + d] =
+              static_cast<float>(out_acc[(size_t)h * M * head_dim + (size_t)m * head_dim + d]);
+        }
       }
     }
   }
@@ -5528,76 +5542,54 @@ static inline void run_flash_attention_decode(
   static const bool fa_decode_enabled = (std::getenv("INTFER_FA_DECODE") != nullptr);
   if (!fa_decode_enabled) return;
 
+  // The flash_attention_forward_f16 kernel expects [batch, heads, seq, dim]
+  // row-major layout (see off3() in src/attention/flash_attention.cpp). Host
+  // data (ly.kcache/ly.vcache, b_qpart) is [seq, heads, dim]. Transpose Q and
+  // K/V to [heads, seq, dim] before the kernel call, and transpose output back.
   const size_t qrows = (size_t)n_heads * head_dim;
   const size_t kvrows = (size_t)n_kv * head_dim;
+  const int kv_len = pos + 1;  // host KV cache has tokens 0..pos
 
-  // Ensure device KV cache is allocated
-  const int capacity = kv_capacity();
-  const size_t kv_buf_size = (size_t)capacity * n_kv * head_dim;
-  if (!d_kcache || !d_vcache || d_kv_capacity < capacity) {
-    if (d_kcache) sycl::free(d_kcache, q);
-    if (d_vcache) sycl::free(d_vcache, q);
-    d_kcache = sycl::malloc_device<std::uint16_t>(kv_buf_size, q);
-    d_vcache = sycl::malloc_device<std::uint16_t>(kv_buf_size, q);
-    d_kv_capacity = capacity;
-    d_kv_len = 0;
-  }
-
-  // For decode, the KV cache should already be up to date (host append happened above).
-  // We need to sync the device KV cache with host up to position pos.
-  // The host KV cache has tokens 0..pos, so device should have pos+1 tokens.
-  int required_kv_len = pos + 1;
-  if (d_kv_len < required_kv_len) {
-    // Copy missing tokens from host to device
-    size_t copy_tokens = required_kv_len - d_kv_len;
-    size_t copy_count = copy_tokens * kvrows;
-    size_t dst_offset = (size_t)d_kv_len * n_kv * head_dim;
-    
-    // Allocate temporary host buffers for the missing K/V
-    std::vector<std::uint16_t> k_f16(copy_count);
-    std::vector<std::uint16_t> v_f16(copy_count);
-    
-    // Get host K/V from the first layer (all layers share the same KV for full attention)
-    Layer& ly0 = ly; // This layer's KV cache
-    for (size_t t = d_kv_len; t < required_kv_len; ++t) {
-      const float* k_src = &ly0.kcache[t * kvrows];
-      const float* v_src = &ly0.vcache[t * kvrows];
-      std::uint16_t* k_dst = &k_f16[(t - d_kv_len) * kvrows];
-      std::uint16_t* v_dst = &v_f16[(t - d_kv_len) * kvrows];
-      for (size_t i = 0; i < kvrows; ++i) {
-        k_dst[i] = sycl::half(k_src[i]);
-        v_dst[i] = sycl::half(v_src[i]);
-      }
-    }
-    
-    q.memcpy(d_kcache + dst_offset, k_f16.data(), copy_count * sizeof(std::uint16_t)).wait();
-    q.memcpy(d_vcache + dst_offset, v_f16.data(), copy_count * sizeof(std::uint16_t)).wait();
-    d_kv_len = required_kv_len;
-  }
-
-  // Convert host FP32 Q to device FP16 (for all M tokens)
-  std::vector<std::uint16_t> q_f16(M * qrows);
+  // ---- Q: [M, heads, dim] -> [heads, M, dim] ----
+  std::vector<std::uint16_t> q_f16((size_t)n_heads * M * head_dim);
   for (int m = 0; m < M; ++m) {
     const float* q_src = &b_qpart[(size_t)m * qrows];
-    std::uint16_t* q_dst = &q_f16[(size_t)m * qrows];
-    for (size_t i = 0; i < qrows; ++i) {
-      q_dst[i] = sycl::half(q_src[i]);
+    for (int h = 0; h < n_heads; ++h) {
+      for (int d = 0; d < head_dim; ++d) {
+        q_f16[(size_t)h * M * head_dim + (size_t)m * head_dim + d] =
+            sycl::half(q_src[(size_t)h * head_dim + d]);
+      }
     }
   }
 
-  // Create buffers from USM pointers
-  sycl::buffer<std::uint16_t> q_buf(q_f16.data(), sycl::range<1>(M * qrows));
-  sycl::buffer<std::uint16_t> k_cache_buf(d_kcache, sycl::range<1>(d_kv_len * n_kv * head_dim));
-  sycl::buffer<std::uint16_t> v_cache_buf(d_vcache, sycl::range<1>(d_kv_len * n_kv * head_dim));
-  sycl::buffer<std::uint16_t> out_buf(sycl::range<1>(M * qrows));
+  // ---- K/V: [seq_k, heads, dim] -> [heads, seq_k, dim] contiguous buffer ----
+  std::vector<std::uint16_t> k_contig((size_t)n_kv * kv_len * head_dim);
+  std::vector<std::uint16_t> v_contig((size_t)n_kv * kv_len * head_dim);
+  for (int s = 0; s < kv_len; ++s) {
+    const float* k_src = &ly.kcache[(size_t)s * kvrows];
+    const float* v_src = &ly.vcache[(size_t)s * kvrows];
+    for (int h = 0; h < n_kv; ++h) {
+      for (int d = 0; d < head_dim; ++d) {
+        k_contig[(size_t)h * kv_len * head_dim + (size_t)s * head_dim + d] =
+            sycl::half(k_src[(size_t)h * head_dim + d]);
+        v_contig[(size_t)h * kv_len * head_dim + (size_t)s * head_dim + d] =
+            sycl::half(v_src[(size_t)h * head_dim + d]);
+      }
+    }
+  }
 
-  // Call flash attention kernel
-  // Q: [1, n_heads, M, head_dim], K/V: [1, n_kv, d_kv_len, head_dim]
+  // ---- Create SYCL buffers ----
+  sycl::buffer<std::uint16_t> q_buf(q_f16.data(), sycl::range<1>((size_t)n_heads * M * head_dim));
+  sycl::buffer<std::uint16_t> k_cache_buf(k_contig.data(), sycl::range<1>((size_t)n_kv * kv_len * head_dim));
+  sycl::buffer<std::uint16_t> v_cache_buf(v_contig.data(), sycl::range<1>((size_t)n_kv * kv_len * head_dim));
+  sycl::buffer<std::uint16_t> out_buf(sycl::range<1>((size_t)n_heads * M * head_dim));
+
+  // Call flash attention kernel: [1, n_heads, M, head_dim] Q, [1, n_kv, d_kv_len, head_dim] K/V
   intfer::attention::FlashAttentionParams params;
   params.batch = 1;
   params.heads = n_heads;
   params.seq_q = M;
-  params.seq_k = d_kv_len;
+  params.seq_k = kv_len;
   params.dim = head_dim;
   params.scale = 1.0f / std::sqrt(static_cast<float>(head_dim));
   params.causal = true;
@@ -5606,14 +5598,16 @@ static inline void run_flash_attention_decode(
   intfer::attention::flash_attention_forward_f16(q, q_buf, k_cache_buf, v_cache_buf, out_buf, params);
   q.wait();
 
-  // Read back output to host FP32
+  // Read back output: [heads, M, dim] -> [M, heads, dim]
   {
     sycl::host_accessor out_acc(out_buf, sycl::read_only);
     for (int m = 0; m < M; ++m) {
       float* attn_dst = &b_attn[(size_t)m * qrows];
-      const std::uint16_t* out_src = &out_acc[(size_t)m * qrows];
-      for (size_t i = 0; i < qrows; ++i) {
-        attn_dst[i] = static_cast<float>(out_src[i]);
+      for (int h = 0; h < n_heads; ++h) {
+        for (int d = 0; d < head_dim; ++d) {
+          attn_dst[(size_t)h * head_dim + d] =
+              static_cast<float>(out_acc[(size_t)h * M * head_dim + (size_t)m * head_dim + d]);
+        }
       }
     }
   }
@@ -7813,6 +7807,7 @@ static StepOut prefill_layer_outer(Request& req, const std::vector<int>& toks, i
       need_rows(c_k, kvrows); need_rows(c_v, kvrows);
       static thread_local std::vector<float> c_qpart, c_gate;
       need_rows(c_qpart, qrows); need_rows(c_gate, qrows);
+      need_rows(c_qp, qrows2);
       const std::vector<float>* c_kv_ip =
           alias_stage(c_normed, Rk, c_kv_in, alias_on_attn, M, Hdim);
       const std::vector<float>* c_v_ip =
