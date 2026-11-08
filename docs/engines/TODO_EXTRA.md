@@ -17,3 +17,4 @@ Items recorded for future work (MoE models, other hardware, or non-DashQ formats
   boxes without P2P (this box has no P2P), but MoE-focused today.
 - Vulkan workgroup ceilings / subgroup query (jitllm) — portability rule, not perf.
 - MoE expert streaming from SSD (arcinferzero) — experts streamed from SSD into GPU cache while computing; Qwen3.8 Flash Next (52 GB experts) on 32 GB laptop. MoE-only; not applicable to dense 27B. Effort L. Seam: none in intfer (dense model).
+- XMX/DPAS MoE kernels (machx-inference-engine) — gemm_q4k_dpas.cpp (W4A8 grouped expert MoE via int8 DPAS), moe.cpp, moe_fused.cpp, moe_q8.cpp, moe_qwen3.cpp. MoE-only; not applicable to dense 27B. Effort L.

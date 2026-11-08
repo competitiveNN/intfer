@@ -26,6 +26,7 @@ the disposition index: one URL per line, with a note of what was taken.
 - https://github.com/vllm-project/vllm-xpu-kernels — analyzed/vllm_xpu.txt. Taken: none. int4 Marlin WNA16 declined (weight-format wall).
 - https://github.com/sgl-project/sgl-kernel-xpu — analyzed/sgl_kernel_xpu.txt. Taken: none. FMHA/MLA Cutlass attention + MoE w4a16 declined (wrong ops / H2D / expert grid).
 - https://github.com/rizagp/arcinferzero — reviewed 2026-11-05 (clone: upstream_clones/arcinferzero). Taken: none as code (Intel iGPU/Xe-LPG vs Arc B580 dGPU; OpenCL/DP4a vs SYCL/Level Zero/XMX; GGML IQ2 vs DashQ INT2 weight-format wall). Ideas recorded: IQ2 weight layout/repacking, deterministic output (already shipped), prompt/session cache (already shipped). MoE expert streaming in TODO_EXTRA.
+- https://github.com/Red-Weasel/machx-inference-engine — reviewed 2026-11-05 (clone: upstream_clones/machx-inference-engine). Taken: none as code (GGUF Q4_K/Q6_K vs DashQ INT2 weight-format wall; TP NOT bit-exact vs single-GPU). Ideas recorded: TP2 Megatron split, PP2 layer split, XMX GEMM tile/SLM, Q8_1 quant fusion, FleetPrefixCache, XMX fa2 attention.
 
 ## moe
 - https://github.com/FlashML-org/FreeToken — analyzed/freetoken.txt. Taken: none (unreachable clone).

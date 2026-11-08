@@ -55,3 +55,8 @@ path on 2x Arc B580. Ordered roughly by effort.
 - [done] DPAS48 work-group width (INTFER_DPAS48_WG=32) default-on — widens DPAS work-group
   from shipped 16 to 32 for better EU saturation on 20 Xe cores / 160 CUs.
   Pure partition (each output element written by one block), bit-exact.
+
+- TP2 Megatron-style dense tensor parallel (machx-inference-engine DenseModelTP) — column-parallel q/k/v/gate-up, row-parallel o-proj/ffn-down; two host-bounce all-reduces per layer; per-card workspace sized at load; Q8_1 activation quant fused into norm; NOT bit-exact vs single-GPU (reduction order differs) — intfer requires bit-identical; weight-format wall (GGUF Q4_K/Q6_K vs DashQ INT2). First priority. Effort L. Seam: examples/intfer_cli/main.cpp. upstream/src/model/dense_tp.cpp + include/ie/dense_tp.hpp.
+- PP2 contiguous layer split (machx-inference-engine DenseModelSplit) — layer L → floor(L × n_dev / n_layers), device-by-device serial pipeline with one residual copy per boundary; BIT-IDENTICAL vs single-GPU; no allreduce; second priority after TP2. Effort L. Seam: examples/intfer_cli/main.cpp. upstream/src/model/dense_split.cpp + include/ie/dense_split.hpp.
+- XMX GEMM Q4_K/Q6_K tile/SLM patterns (machx-inference-engine gemm_q4k_xmx.cpp) — WG tile BM×BN=M×64 (M≤16, M_GROUPS=2×TM=8); K tile BK=256; XMX TM=8,TN=16,TK=16; SLM ~44KiB/WG; B-tile dequant reused across M_GROUPS. Weight-format wall (GGUF vs DashQ INT2). Effort M. Seam: src/gemm/quant_gemm.cpp.
+- XMX fa2 attention (machx-inference-engine attention.cpp) — full_attention_fa2_prefill_xmx / full_attention_fa2_decode_xmx; XMX/DPAS arithmetic inside device attention. intfer's device flash attention is demo-only EU/ALU. Effort L. Seam: src/attention/flash_attention.cpp.

@@ -192,3 +192,24 @@ gufo near-miss INTFER_MLP_PARTIAL_DOWN / INTFER_LA_OUT_TP2 | intfer's own TP=2 s
 # Prompt/session cache | docs/features.md sec.5 | cached prefix reused; system prompts persisted per project | intfer PrefixCache | effort S | ALREADY SHIPPED
 # MoE expert streaming from SSD | docs/features.md sec.2 | experts streamed from SSD into GPU cache | none (dense 27B) | effort L | REJECTED WITH REASON (MoE-only) -> TODO_EXTRA.md
 # DP4a int8 GEMM on iGPU | docs/features.md sec.1 | every matrix product on iGPU DP4a units | intfer uses XMX/DPAS joint_matrix | effort L | REJECTED AS CODE (wrong hardware/backend)
+
+# ============================================================================
+# SURVEY -- machx-inference-engine (github.com/Red-Weasel/machx-inference-engine), 2026-11-05.
+# Clone: /var/home/fra/dev/intfer/upstream_clones/machx-inference-engine, read-only.
+# VERDICT: 0 candidates port as code. Transferable ideas recorded in
+# docs/engines/analyzed/machx-inference-engine.txt (TP2 Megatron split, PP2 layer split,
+# XMX GEMM tile/SLM, Q8_1 quant fusion, FleetPrefixCache, XMX fa2 attention). Longer
+# decision record: docs/engines/analyzed/machx-inference-engine.txt.
+
+# BACKEND WALL: GGUF Q4_K/Q6_K/Q2_0 weights vs DashQ INT2 (weight-format wall for any
+# kernel port). TP is NOT bit-exact vs single-GPU (reduction order differs) -- intfer
+# requires bit-identical. No P2P; TP uses allreduce.
+
+# TP2 Megatron-style dense tensor parallel | upstream/src/model/dense_tp.cpp:1-700; include/ie/dense_tp.hpp:1-200 | column-parallel q/k/v/gate-up, row-parallel o-proj/ffn-down; two host-bounce all-reduces/layer | intfer/examples/intfer_cli/main.cpp (TP2 path exists; bit-identical required) | effort L | REJECTED AS CODE (weight-format wall + non-bit-exact), INFORMED-FROM-SCRATCH candidate in TODO.md
+# PP2 contiguous layer split (bit-identical) | upstream/src/model/dense_split.cpp:1-350; include/ie/dense_split.hpp:1-120 | layer L → floor(L * n_dev / n_layers); serial pipeline with residual handoff | intfer/examples/intfer_cli/main.cpp (PP2 unimplemented; second priority) | effort L | REJECTED AS CODE (weight-format wall), INFORMED-FROM-SCRATCH candidate in TODO.md
+# XMX GEMM Q4_K/Q6_K (joint_matrix) | upstream/src/ops/gemm_q4k_xmx.cpp:1-150; include/ie/ops.hpp:1130-1145,1195 | WG tile BM×BN=M×64; K tile BK=256; XMX TM=8,TN=16,TK=16; SLM ~44KiB/WG | intfer/src/gemm/quant_gemm.cpp | effort M | REJECTED AS CODE (weight-format wall), INFORMED-FROM-SCRATCH candidate
+# XMX attention fa2 | upstream/src/ops/attention.cpp:2226,2320 | full_attention_fa2_prefill_xmx / full_attention_fa2_decode_xmx | intfer/src/attention/flash_attention.cpp (demo-only) | effort L | REJECTED AS CODE (weight-format wall for weights, but activations OK), INFORMED-FROM-SCRATCH candidate
+# Q8_1 activation quant fusion | upstream/src/model/dense_tp.cpp:290-300,400-410 | norm + quantize in one launch | intfer/src/engine/engine.cpp:391-399 (INTFER_DPAS_PREQ) | effort S | ALREADY SHIPPED
+# FleetPrefixCache (per-device trie/LRU) | upstream/src/core/fleet_prefix_cache.cpp:1-100 | per-device KV + DN payload; trie walk; LRU eviction | intfer/examples/intfer_cli/main.cpp pc_note_row / PrefixCache | effort S | ALREADY SHIPPED
+# DeltaNet/GDN recurrence | upstream/src/ops/deltanet.cpp:1-200 | gated_rms_norm, l2_norm_scale, compute_g_beta, deltanet_recurrence | intfer SSM/GDN handling | effort M | REJECTED AS CODE (weight-format wall), INFORMED-FROM-SCRATCH candidate; Xe2 HW non-determinism caveat
+# MoE kernels (gemm_q4k_dpas, moe_q8, moe_qwen3, etc.) | upstream/src/ops/moe.cpp, moe_fused.cpp, moe_q8.cpp, moe_qwen3.cpp | MoE-only expert kernels | none (dense 27B) | effort L | REJECTED WITH REASON (MoE-only) -> TODO_EXTRA.md
