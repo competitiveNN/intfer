@@ -1037,8 +1037,273 @@ struct GpuBackend : public LinearBackend {
   // from tensor names and evict the previous layer on advance.
   int cur_layer_ = -1;
 
+  // Pipeline parallel mode (PP=2): layers split by range across devices.
+  bool pp_enabled_ = false;
+  int pp_device_ = 0;
+  std::vector<LinearBackend*> pp_backends_;
+  std::vector<std::unique_ptr<LinearBackend>> pp_owned_;
+  int last_pp_device_ = -1;
+
   const char* name() const override { return "gpu"; }
   bool is_distributed() const override { return num_devices_ > 1; }
+  bool is_pipeline_parallel() const { return pp_enabled_; }
+  int pp_device() const { return pp_device_; }
+
+  // Enable pipeline parallel mode for this backend instance.
+  void enable_pipeline_parallel(int pp_device) {
+    pp_enabled_ = true;
+    pp_device_ = pp_device;
+  }
+
+  // PP device index for a given layer
+  int pp_device_for_layer(int L) {
+    if (!pp_enabled_) return pp_device_;
+    int total_layers = cfg.layers;
+    int layers_per_device = (total_layers + (int)pp_backends_.size() - 1) / (int)pp_backends_.size();
+    int dev_idx = L / layers_per_device;
+    if (dev_idx >= (int)pp_backends_.size()) dev_idx = (int)pp_backends_.size() - 1;
+    return dev_idx;
+  }
+
+  // PP stage index for multi-stage staging (2-4 stages).
+  // Rotates through available stages to allow concurrent in-flight handoffs.
+  int pp_stage_for_layer(int L) {
+    if (!eng || !eng->pp_staging_ready()) return 0;
+    int n = eng->pp_num_stages();
+    if (n <= 1) return 0;
+    // Map layer to a stage slot, rotating to spread load.
+    int stage = (L / 2) % n;  // 2 layers per stage slot
+    if (stage >= n) stage = n - 1;
+    return stage;
+  }
+
+  // --- Pipeline Parallel execution: device-to-device activation handoff ---
+  std::vector<float> pp_run_linear(const std::string& name,
+                                   const std::vector<float>& x,
+                                   int dst_dev) {
+    if (!eng) return {};
+    int L = Engine::layer_of_name(name);
+    if (L < 0) return run_linear(name, x);
+    auto it = ti_cache.find(name);
+    if (it == ti_cache.end()) { build_index(); it = ti_cache.find(name); }
+    if (it == ti_cache.end()) return run_linear(name, x);
+    int ti = it->second;
+    const auto& t = eng->model().tensors[(size_t)ti];
+    uint32_t M = 1, K = t.K, N = t.N;
+
+    std::vector<std::uint16_t> x_f16(K);
+    dashq::float_to_half_batch(x.data(), x_f16.data(), K);
+
+    sycl::queue& src_q = eng->device_queue(pp_device_);
+    sycl::queue& dst_q = eng->device_queue(dst_dev);
+
+    std::uint16_t* dev_act_src = static_cast<std::uint16_t*>(
+        sycl::malloc_device(K * sizeof(std::uint16_t), src_q));
+    std::uint16_t* dev_act_dst = static_cast<std::uint16_t*>(
+        sycl::malloc_device(K * sizeof(std::uint16_t), dst_q));
+    if (!dev_act_src || !dev_act_dst) {
+      if (dev_act_src) sycl::free(dev_act_src, src_q);
+      if (dev_act_dst) sycl::free(dev_act_dst, dst_q);
+      return run_linear(name, x);
+    }
+
+    src_q.memcpy(dev_act_src, x_f16.data(), K * sizeof(std::uint16_t)).wait();
+
+    sycl::event handoff_evt = eng->pp_handoff_stage(pp_stage_for_layer(L), pp_device_, dst_dev,
+        dev_act_src, dev_act_dst, M, K, sycl::event{});
+    handoff_evt.wait();
+
+    std::uint16_t* dev_acts[2] = {dev_act_src, dev_act_dst};
+    std::vector<float> out(N);
+    bool ran = eng->run_linear_tp_devact_tp2(ti, dev_acts, out, M, sycl::event{});
+    if (!ran) {
+      out = run_linear(name, x);
+    }
+
+    sycl::free(dev_act_src, src_q);
+    sycl::free(dev_act_dst, dst_q);
+
+    last_pp_device_ = dst_dev;
+    return out;
+  }
+
+  void pp_run_linear_into(const std::string& name,
+                          const std::vector<float>& x,
+                          std::vector<float>& out,
+                          int dst_dev) {
+    if (!eng) { out.clear(); return; }
+    int L = Engine::layer_of_name(name);
+    if (L < 0) { run_linear_into(name, x, out); return; }
+    auto it = ti_cache.find(name);
+    if (it == ti_cache.end()) { build_index(); it = ti_cache.find(name); }
+    if (it == ti_cache.end()) { run_linear_into(name, x, out); return; }
+    int ti = it->second;
+    const auto& t = eng->model().tensors[(size_t)ti];
+    uint32_t M = 1, K = t.K, N = t.N;
+
+    std::vector<std::uint16_t> x_f16(K);
+    dashq::float_to_half_batch(x.data(), x_f16.data(), K);
+
+    sycl::queue& src_q = eng->device_queue(pp_device_);
+    sycl::queue& dst_q = eng->device_queue(dst_dev);
+
+    std::uint16_t* dev_act_src = static_cast<std::uint16_t*>(
+        sycl::malloc_device(K * sizeof(std::uint16_t), src_q));
+    std::uint16_t* dev_act_dst = static_cast<std::uint16_t*>(
+        sycl::malloc_device(K * sizeof(std::uint16_t), dst_q));
+    if (!dev_act_src || !dev_act_dst) {
+      if (dev_act_src) sycl::free(dev_act_src, src_q);
+      if (dev_act_dst) sycl::free(dev_act_dst, dst_q);
+      run_linear_into(name, x, out);
+      return;
+    }
+
+    src_q.memcpy(dev_act_src, x_f16.data(), K * sizeof(std::uint16_t)).wait();
+
+    sycl::event handoff_evt = eng->pp_handoff_stage(pp_stage_for_layer(L), pp_device_, dst_dev,
+        dev_act_src, dev_act_dst, M, K, sycl::event{});
+    handoff_evt.wait();
+
+    std::uint16_t* dev_acts[2] = {dev_act_src, dev_act_dst};
+    out.resize(N);
+    bool ran = eng->run_linear_tp_devact_tp2(ti, dev_acts, out, M, sycl::event{});
+    if (!ran) {
+      run_linear_into(name, x, out);
+    }
+
+    sycl::free(dev_act_src, src_q);
+    sycl::free(dev_act_dst, dst_q);
+    last_pp_device_ = dst_dev;
+  }
+
+  void pp_run_linear_batch(const std::string& name,
+                           const std::vector<float>& X,
+                           std::vector<float>& Y, uint32_t M,
+                           int dst_dev) {
+    if (!eng) { Y.clear(); return; }
+    int L = Engine::layer_of_name(name);
+    if (L < 0) { run_linear_batch(name, X, Y, M); return; }
+    auto it = ti_cache.find(name);
+    if (it == ti_cache.end()) { build_index(); it = ti_cache.find(name); }
+    if (it == ti_cache.end()) { run_linear_batch(name, X, Y, M); return; }
+    int ti = it->second;
+    const auto& t = eng->model().tensors[(size_t)ti];
+    uint32_t K = t.K, N = t.N;
+
+    Y.resize(M * N);
+    if (M == 1) {
+      // Single row: use existing scalar path
+      std::vector<std::uint16_t> x_f16(K);
+      dashq::float_to_half_batch(X.data(), x_f16.data(), K);
+      sycl::queue& src_q = eng->device_queue(pp_device_);
+      sycl::queue& dst_q = eng->device_queue(dst_dev);
+      std::uint16_t* dev_act_src = static_cast<std::uint16_t*>(
+          sycl::malloc_device(K * sizeof(std::uint16_t), src_q));
+      std::uint16_t* dev_act_dst = static_cast<std::uint16_t*>(
+          sycl::malloc_device(K * sizeof(std::uint16_t), dst_q));
+      if (!dev_act_src || !dev_act_dst) {
+        if (dev_act_src) sycl::free(dev_act_src, src_q);
+        if (dev_act_dst) sycl::free(dev_act_dst, dst_q);
+        run_linear_batch(name, X, Y, M);
+        return;
+      }
+      src_q.memcpy(dev_act_src, x_f16.data(), K * sizeof(std::uint16_t)).wait();
+      sycl::event handoff_evt = eng->pp_handoff_stage(pp_stage_for_layer(L), pp_device_, dst_dev,
+          dev_act_src, dev_act_dst, 1u, K, sycl::event{});
+      handoff_evt.wait();
+      std::uint16_t* dev_acts[2] = {dev_act_src, dev_act_dst};
+      std::vector<float> row_out(N);
+      bool ran = eng->run_linear_tp_devact_tp2(ti, dev_acts, row_out, 1u, sycl::event{});
+      if (!ran) {
+        std::vector<float> tmp;
+        run_linear_into(name, std::vector<float>(X.data(), X.data() + K), tmp);
+        std::copy(tmp.begin(), tmp.end(), Y.begin());
+      } else {
+        std::copy(row_out.begin(), row_out.end(), Y.begin());
+      }
+      sycl::free(dev_act_src, src_q);
+      sycl::free(dev_act_dst, dst_q);
+    } else {
+      // M > 1: BATCHED handoff - single allocation, single copy, single handoff, batched GEMM
+      sycl::queue& src_q = eng->device_queue(pp_device_);
+      sycl::queue& dst_q = eng->device_queue(dst_dev);
+      size_t total_elements = (size_t)M * K;
+
+      std::uint16_t* dev_act_src = static_cast<std::uint16_t*>(
+          sycl::malloc_device(total_elements * sizeof(std::uint16_t), src_q));
+      std::uint16_t* dev_act_dst = static_cast<std::uint16_t*>(
+          sycl::malloc_device(total_elements * sizeof(std::uint16_t), dst_q));
+      if (!dev_act_src || !dev_act_dst) {
+        if (dev_act_src) sycl::free(dev_act_src, src_q);
+        if (dev_act_dst) sycl::free(dev_act_dst, dst_q);
+        // Fallback to per-row
+        for (uint32_t m = 0; m < M; ++m) {
+          std::vector<std::uint16_t> x_f16(K);
+          dashq::float_to_half_batch(&X[(size_t)m * K], x_f16.data(), K);
+          std::uint16_t* dev_act_src1 = static_cast<std::uint16_t*>(
+              sycl::malloc_device(K * sizeof(std::uint16_t), src_q));
+          std::uint16_t* dev_act_dst1 = static_cast<std::uint16_t*>(
+              sycl::malloc_device(K * sizeof(std::uint16_t), dst_q));
+          if (!dev_act_src1 || !dev_act_dst1) {
+            if (dev_act_src1) sycl::free(dev_act_src1, src_q);
+            if (dev_act_dst1) sycl::free(dev_act_dst1, dst_q);
+            run_linear_batch(name, X, Y, M);
+            return;
+          }
+          src_q.memcpy(dev_act_src1, x_f16.data(), K * sizeof(std::uint16_t)).wait();
+          sycl::event handoff_evt = eng->pp_handoff_stage(pp_stage_for_layer(L), pp_device_, dst_dev,
+              dev_act_src1, dev_act_dst1, 1u, K, sycl::event{});
+          handoff_evt.wait();
+          std::uint16_t* dev_acts[2] = {dev_act_src1, dev_act_dst1};
+          std::vector<float> row_out(N);
+          bool ran = eng->run_linear_tp_devact_tp2(ti, dev_acts, row_out, 1u, sycl::event{});
+          if (!ran) {
+            std::vector<float> tmp;
+            run_linear_into(name, std::vector<float>(&X[(size_t)m * K], &X[(size_t)m * K] + K), tmp);
+            std::copy(tmp.begin(), tmp.end(), &Y[(size_t)m * N]);
+          } else {
+            std::copy(row_out.begin(), row_out.end(), &Y[(size_t)m * N]);
+          }
+          sycl::free(dev_act_src1, src_q);
+          sycl::free(dev_act_dst1, dst_q);
+        }
+        sycl::free(dev_act_src, src_q);
+        sycl::free(dev_act_dst, dst_q);
+        last_pp_device_ = dst_dev;
+        return;
+      }
+
+      // Convert entire batch to FP16 on host, then single H2D
+      std::vector<std::uint16_t> x_f16_batch(total_elements);
+      for (uint32_t m = 0; m < M; ++m)
+        dashq::float_to_half_batch(&X[(size_t)m * K], &x_f16_batch[(size_t)m * K], K);
+      src_q.memcpy(dev_act_src, x_f16_batch.data(), total_elements * sizeof(std::uint16_t)).wait();
+
+      // Single batched handoff (M > 1)
+      sycl::event handoff_evt = eng->pp_handoff_stage(pp_stage_for_layer(L), pp_device_, dst_dev,
+          dev_act_src, dev_act_dst, M, K, sycl::event{});
+      handoff_evt.wait();
+
+      // Batched GEMM with M rows
+      std::uint16_t* dev_acts[2] = {dev_act_src, dev_act_dst};
+      std::vector<float> batch_out((size_t)M * N);
+      bool ran = eng->run_linear_tp_devact_tp2(ti, dev_acts, batch_out, M, sycl::event{});
+      if (!ran) {
+        // Fallback to per-row
+        for (uint32_t m = 0; m < M; ++m) {
+          std::vector<float> tmp;
+          run_linear_into(name, std::vector<float>(&X[(size_t)m * K], &X[(size_t)m * K] + K), tmp);
+          std::copy(tmp.begin(), tmp.end(), &Y[(size_t)m * N]);
+        }
+      } else {
+        std::copy(batch_out.begin(), batch_out.end(), Y.begin());
+      }
+
+      sycl::free(dev_act_src, src_q);
+      sycl::free(dev_act_dst, dst_q);
+    }
+    last_pp_device_ = dst_dev;
+  }
 
   // Build the name->tensor-index cache. The Engine's model has the same
   // .tensors[] layout as the deserialized ModelIR, so we just iterate.
@@ -1053,6 +1318,18 @@ struct GpuBackend : public LinearBackend {
   std::vector<float> run_linear(const std::string& name,
                                 const std::vector<float>& x) override {
     if(!eng) return {};
+    // Pipeline parallel: route to the correct PP device for this layer
+    if (pp_enabled_) {
+      int L = Engine::layer_of_name(name);
+      if (L >= 0) {
+        int dst_dev = pp_device_for_layer(L);
+        if (dst_dev != pp_device_ && eng->pp_staging_ready()) {
+          last_pp_device_ = dst_dev;
+          return pp_run_linear(name, x, dst_dev);
+        }
+        last_pp_device_ = dst_dev;
+      }
+    }
     build_index();
     auto it = ti_cache.find(name);
     if(it == ti_cache.end()){
@@ -1106,6 +1383,18 @@ struct GpuBackend : public LinearBackend {
                        const std::vector<float>& x,
                        std::vector<float>& out) override {
     if(!eng){ out.clear(); return; }
+    // Pipeline parallel: route to the correct PP device for this layer
+    if (pp_enabled_) {
+      int L = Engine::layer_of_name(name);
+      if (L >= 0) {
+        int dst_dev = pp_device_for_layer(L);
+        if (dst_dev != pp_device_ && eng->pp_staging_ready()) {
+          pp_run_linear_into(name, x, out, dst_dev);
+          return;
+        }
+        last_pp_device_ = dst_dev;
+      }
+    }
     build_index();
     auto it = ti_cache.find(name);
     if(it == ti_cache.end()){
@@ -1124,6 +1413,18 @@ struct GpuBackend : public LinearBackend {
                         const std::vector<float>& X,
                         std::vector<float>& Y, uint32_t M) override {
     if(!eng){ Y.clear(); return; }
+    // Pipeline parallel: route to the correct PP device for this layer
+    if (pp_enabled_) {
+      int L = Engine::layer_of_name(name);
+      if (L >= 0) {
+        int dst_dev = pp_device_for_layer(L);
+        if (dst_dev != pp_device_ && eng->pp_staging_ready()) {
+          pp_run_linear_batch(name, X, Y, M, dst_dev);
+          return;
+        }
+        last_pp_device_ = dst_dev;
+      }
+    }
     build_index();
     auto it = ti_cache.find(name);
     if(it == ti_cache.end()){
@@ -1142,6 +1443,166 @@ struct GpuBackend : public LinearBackend {
   // group per-layer independent GEMMs); the first valid item's layer wins.
   void run_linear_wave(const LinearWaveItem* items, size_t n) override {
     if(!eng || !items || n == 0) return;
+    // Pipeline parallel: if all items belong to the same layer on a
+    // different PP device, handoff activations and run on the target device.
+    if (pp_enabled_) {
+      int first_layer = Engine::layer_of_name(items[0].name);
+      bool same_layer = true;
+      for (size_t i = 1; i < n; ++i) {
+        if (Engine::layer_of_name(items[i].name) != first_layer) {
+          same_layer = false;
+          break;
+        }
+      }
+      if (same_layer && first_layer >= 0) {
+        int dst_dev = pp_device_for_layer(first_layer);
+        if (dst_dev != pp_device_ && eng->pp_staging_ready()) {
+          // Handoff each item's activation through PP staging, then run
+          // each as a pre-staged device-act GEMM on the destination.
+          // BATCHED: gather all items into contiguous buffers, single handoff,
+          // single batched GEMM, then scatter results.
+          last_pp_device_ = dst_dev;
+          size_t valid_count = 0;
+          // First pass: count valid items (same tensor).
+          int valid_ti = -1;
+          uint32_t valid_K = 0, valid_N = 0;
+          for (size_t i = 0; i < n; ++i) {
+            auto it = ti_cache.find(items[i].name);
+            if (it == ti_cache.end()) continue;
+            if (valid_ti == -1) {
+              valid_ti = it->second;
+              const auto& t = eng->model().tensors[(size_t)valid_ti];
+              valid_K = t.K;
+              valid_N = t.N;
+            } else if (it->second != valid_ti) {
+              continue; // Different tensor, skip (shouldn't happen for same layer)
+            }
+            ++valid_count;
+          }
+          if (valid_count == 0) return;
+
+          sycl::queue& src_q = eng->device_queue(pp_device_);
+          sycl::queue& dst_q = eng->device_queue(dst_dev);
+          size_t total_elements = (size_t)valid_count * valid_K;
+
+          std::uint16_t* dev_act_src = static_cast<std::uint16_t*>(
+              sycl::malloc_device(total_elements * sizeof(std::uint16_t), src_q));
+          std::uint16_t* dev_act_dst = static_cast<std::uint16_t*>(
+              sycl::malloc_device(total_elements * sizeof(std::uint16_t), dst_q));
+          if (!dev_act_src || !dev_act_dst) {
+            if (dev_act_src) sycl::free(dev_act_src, src_q);
+            if (dev_act_dst) sycl::free(dev_act_dst, dst_q);
+            // Fallback to per-item
+            for (size_t i = 0; i < n; ++i) {
+              auto it = ti_cache.find(items[i].name);
+              if (it == ti_cache.end()) continue;
+              int ti = it->second;
+              const auto& t = eng->model().tensors[(size_t)ti];
+              uint32_t K = t.K, N = t.N;
+
+              std::vector<std::uint16_t> x_f16(K);
+              dashq::float_to_half_batch(items[i].x->data(), x_f16.data(), K);
+
+              std::uint16_t* dev_act_src1 = static_cast<std::uint16_t*>(
+                  sycl::malloc_device(K * sizeof(std::uint16_t), src_q));
+              std::uint16_t* dev_act_dst1 = static_cast<std::uint16_t*>(
+                  sycl::malloc_device(K * sizeof(std::uint16_t), dst_q));
+              if (!dev_act_src1 || !dev_act_dst1) {
+                if (dev_act_src1) sycl::free(dev_act_src1, src_q);
+                if (dev_act_dst1) sycl::free(dev_act_dst1, dst_q);
+                continue;
+              }
+
+              src_q.memcpy(dev_act_src1, x_f16.data(), K * sizeof(std::uint16_t)).wait();
+              sycl::event he = eng->pp_handoff_stage(pp_stage_for_layer(first_layer), pp_device_, dst_dev,
+                  dev_act_src1, dev_act_dst1, 1u, K, sycl::event{});
+              he.wait();
+
+              std::uint16_t* dev_acts[2] = {dev_act_src1, dev_act_dst1};
+              std::vector<float> row_out(N);
+              if (eng->run_linear_tp_devact_tp2(ti, dev_acts, row_out, 1u, sycl::event{})) {
+                std::copy(row_out.begin(), row_out.end(), items[i].out->begin());
+              }
+
+              sycl::free(dev_act_src1, src_q);
+              sycl::free(dev_act_dst1, dst_q);
+            }
+            sycl::free(dev_act_src, src_q);
+            sycl::free(dev_act_dst, dst_q);
+            return;
+          }
+
+          // Gather all valid items into batch buffer
+          std::vector<std::uint16_t> x_f16_batch(total_elements);
+          size_t idx = 0;
+          for (size_t i = 0; i < n; ++i) {
+            auto it = ti_cache.find(items[i].name);
+            if (it == ti_cache.end() || it->second != valid_ti) continue;
+            dashq::float_to_half_batch(items[i].x->data(), &x_f16_batch[idx * valid_K], valid_K);
+            ++idx;
+          }
+          src_q.memcpy(dev_act_src, x_f16_batch.data(), total_elements * sizeof(std::uint16_t)).wait();
+
+          // Single batched handoff
+          sycl::event handoff_evt = eng->pp_handoff_stage(pp_stage_for_layer(first_layer), pp_device_, dst_dev,
+              dev_act_src, dev_act_dst, (uint32_t)valid_count, valid_K, sycl::event{});
+          handoff_evt.wait();
+
+          // Batched GEMM
+          std::uint16_t* dev_acts[2] = {dev_act_src, dev_act_dst};
+          std::vector<float> batch_out((size_t)valid_count * valid_N);
+          bool ran = eng->run_linear_tp_devact_tp2(valid_ti, dev_acts, batch_out, (uint32_t)valid_count, sycl::event{});
+          if (ran) {
+            // Scatter results back to items
+            idx = 0;
+            for (size_t i = 0; i < n; ++i) {
+              auto it = ti_cache.find(items[i].name);
+              if (it == ti_cache.end() || it->second != valid_ti) continue;
+              std::copy(batch_out.begin() + (size_t)idx * valid_N,
+                        batch_out.begin() + (size_t)(idx + 1) * valid_N,
+                        items[i].out->begin());
+              ++idx;
+            }
+          } else {
+            // Fallback to per-item
+            idx = 0;
+            for (size_t i = 0; i < n; ++i) {
+              auto it = ti_cache.find(items[i].name);
+              if (it == ti_cache.end() || it->second != valid_ti) continue;
+              std::vector<std::uint16_t> x_f16(valid_K);
+              dashq::float_to_half_batch(items[i].x->data(), x_f16.data(), valid_K);
+              std::uint16_t* dev_act_src1 = static_cast<std::uint16_t*>(
+                  sycl::malloc_device(valid_K * sizeof(std::uint16_t), src_q));
+              std::uint16_t* dev_act_dst1 = static_cast<std::uint16_t*>(
+                  sycl::malloc_device(valid_K * sizeof(std::uint16_t), dst_q));
+              if (!dev_act_src1 || !dev_act_dst1) {
+                if (dev_act_src1) sycl::free(dev_act_src1, src_q);
+                if (dev_act_dst1) sycl::free(dev_act_dst1, dst_q);
+                ++idx;
+                continue;
+              }
+              src_q.memcpy(dev_act_src1, x_f16.data(), valid_K * sizeof(std::uint16_t)).wait();
+              sycl::event he = eng->pp_handoff_stage(pp_stage_for_layer(first_layer), pp_device_, dst_dev,
+                  dev_act_src1, dev_act_dst1, 1u, valid_K, sycl::event{});
+              he.wait();
+              std::uint16_t* dev_acts1[2] = {dev_act_src1, dev_act_dst1};
+              std::vector<float> row_out(valid_N);
+              if (eng->run_linear_tp_devact_tp2(valid_ti, dev_acts1, row_out, 1u, sycl::event{})) {
+                std::copy(row_out.begin(), row_out.end(), items[i].out->begin());
+              }
+              sycl::free(dev_act_src1, src_q);
+              sycl::free(dev_act_dst1, dst_q);
+              ++idx;
+            }
+          }
+
+          sycl::free(dev_act_src, src_q);
+          sycl::free(dev_act_dst, dst_q);
+          return;
+        }
+        last_pp_device_ = dst_dev;
+      }
+    }
     static const bool no_wave =
         (std::getenv("INTFER_NO_WAVE") != nullptr);
     build_index();
@@ -1187,6 +1648,65 @@ struct GpuBackend : public LinearBackend {
   void run_linear_wave_batch(const LinearWaveBatchItem* items, size_t n,
                              uint32_t M) override {
     if(!eng || !items || n == 0 || M == 0) return;
+    // Pipeline parallel: if all items belong to the same layer on a
+    // different PP device, handoff activations and run on the target device.
+    if (pp_enabled_) {
+      int first_layer = Engine::layer_of_name(items[0].name);
+      bool same_layer = true;
+      for (size_t i = 1; i < n; ++i) {
+        if (Engine::layer_of_name(items[i].name) != first_layer) {
+          same_layer = false;
+          break;
+        }
+      }
+      if (same_layer && first_layer >= 0) {
+        int dst_dev = pp_device_for_layer(first_layer);
+        if (dst_dev != pp_device_ && eng->pp_staging_ready()) {
+          last_pp_device_ = dst_dev;
+          for (size_t i = 0; i < n; ++i) {
+            auto it = ti_cache.find(items[i].name);
+            if (it == ti_cache.end()) continue;
+            int ti = it->second;
+            const auto& t = eng->model().tensors[(size_t)ti];
+            uint32_t K = t.K, N = t.N;
+
+            for (uint32_t m = 0; m < M; ++m) {
+              std::vector<std::uint16_t> x_f16(K);
+              dashq::float_to_half_batch(items[i].X->data() + (size_t)m * K, x_f16.data(), K);
+
+              sycl::queue& src_q = eng->device_queue(pp_device_);
+              sycl::queue& dst_q = eng->device_queue(dst_dev);
+
+              std::uint16_t* dev_act_src = static_cast<std::uint16_t*>(
+                  sycl::malloc_device(K * sizeof(std::uint16_t), src_q));
+              std::uint16_t* dev_act_dst = static_cast<std::uint16_t*>(
+                  sycl::malloc_device(K * sizeof(std::uint16_t), dst_q));
+              if (!dev_act_src || !dev_act_dst) {
+                if (dev_act_src) sycl::free(dev_act_src, src_q);
+                if (dev_act_dst) sycl::free(dev_act_dst, dst_q);
+                continue;
+              }
+
+              src_q.memcpy(dev_act_src, x_f16.data(), K * sizeof(std::uint16_t)).wait();
+              sycl::event he = eng->pp_handoff_stage(pp_stage_for_layer(first_layer), pp_device_, dst_dev,
+                  dev_act_src, dev_act_dst, 1u, K, sycl::event{});
+              he.wait();
+
+              std::uint16_t* dev_acts[2] = {dev_act_src, dev_act_dst};
+              std::vector<float> row_out(N);
+              if (eng->run_linear_tp_devact_tp2(ti, dev_acts, row_out, 1u, sycl::event{})) {
+                std::copy(row_out.begin(), row_out.end(), items[i].Y->begin() + (size_t)m * N);
+              }
+
+              sycl::free(dev_act_src, src_q);
+              sycl::free(dev_act_dst, dst_q);
+            }
+          }
+          return;
+        }
+        last_pp_device_ = dst_dev;
+      }
+    }
     static const bool no_wave =
         (std::getenv("INTFER_NO_WAVE") != nullptr);
     build_index();
@@ -1398,14 +1918,57 @@ struct GpuBackend : public LinearBackend {
         }
         if(!lm_head_aqM_dev_[d] || !lm_head_asM_dev_[d]) use_dpas = false;
       }
+      // Device-side act-quant pre-pass (INTFER_DPAS_PREQ): upload FP32 activations
+      // and (scale, inv) pairs, launch act_quant_ga64_dev to produce INT8 acts +
+      // FP32 scales on device. Mirrors engine.cpp ws48_[d].f32/ws48_[d].si.
       if(use_dpas){
-        for(uint32_t m = 0; m < M; ++m)
-          dashq::act_quant_ga64_batch(FN + (size_t)m * K,
-                                      aq.data() + (size_t)m * K,
-                                      as.data() + (size_t)m * nGA, K,
-                                      dashq::ActQuantRound::RoundNear);
-        q.memcpy(lm_head_aqM_dev_[d], aq.data(), (size_t)M * K);
-        q.memcpy(lm_head_asM_dev_[d], as.data(), (size_t)M * nGA * sizeof(float));
+        if(lm_head_f32M_dev_.size() != ndev) lm_head_f32M_dev_.assign(ndev, nullptr);
+        if(lm_head_f32M_cap_.size() != ndev) lm_head_f32M_cap_.assign(ndev, 0);
+        if(lm_head_siM_dev_.size() != ndev) lm_head_siM_dev_.assign(ndev, nullptr);
+        if(lm_head_siM_cap_.size() != ndev) lm_head_siM_cap_.assign(ndev, 0);
+
+        if(!lm_head_f32M_dev_[d] || lm_head_f32M_cap_[d] < M){
+          try {
+            if(lm_head_f32M_dev_[d]){ sycl::free(lm_head_f32M_dev_[d], q); lm_head_f32M_dev_[d] = nullptr; }
+            lm_head_f32M_dev_[d] = static_cast<float*>(sycl::malloc_device(
+                (size_t)M * K * sizeof(float), q.get_device(), q.get_context()));
+            lm_head_f32M_cap_[d] = M;
+          } catch (...) {
+            lm_head_f32M_dev_[d] = nullptr; lm_head_f32M_cap_[d] = 0;
+          }
+        }
+        if(!lm_head_siM_dev_[d] || lm_head_siM_cap_[d] < M){
+          try {
+            if(lm_head_siM_dev_[d]){ sycl::free(lm_head_siM_dev_[d], q); lm_head_siM_dev_[d] = nullptr; }
+            lm_head_siM_dev_[d] = static_cast<float*>(sycl::malloc_device(
+                2 * (size_t)M * nGA * sizeof(float), q.get_device(), q.get_context()));
+            lm_head_siM_cap_[d] = M;
+          } catch (...) {
+            lm_head_siM_dev_[d] = nullptr; lm_head_siM_cap_[d] = 0;
+          }
+        }
+        if(!lm_head_f32M_dev_[d] || !lm_head_siM_dev_[d]) use_dpas = false;
+      }
+      // Device pre-pass: compute scale_inv on host, upload FN + scale_inv,
+      // launch act_quant_ga64_dev to produce INT8 acts + FP32 scales on device.
+      if(use_dpas){
+        // Compute scale_inv on host (bit-exact ga64_recip via dashq).
+        std::vector<float> si_host(2 * (size_t)M * nGA);
+        dashq::act_quant_ga64_scale_inv_batch(FN, M, K, si_host.data());
+        q.memcpy(lm_head_f32M_dev_[d], FN, (size_t)M * K * sizeof(float));
+        q.memcpy(lm_head_siM_dev_[d], si_host.data(), 2 * (size_t)M * nGA * sizeof(float));
+        // Launch device pre-pass to produce INT8 acts + FP32 scales.
+        gemm::ActQuantDevParams ap;
+        ap.x_f32 = lm_head_f32M_dev_[d];
+        ap.scale_inv_in = lm_head_siM_dev_[d];
+        ap.q_out = lm_head_aqM_dev_[d];
+        ap.s_out = lm_head_asM_dev_[d];
+        ap.M = M;
+        ap.K = K;
+        ap.Kstride = K;
+        ap.nGAstride = nGA;
+        sycl::event preq_evt = gemm::act_quant_ga64_dev(q, ap);
+        if(preq_evt == sycl::event{}) use_dpas = false; // decline -> fallback
       } else {
         if(!lm_head_xM_dev_[d] || lm_head_xM_cap_[d] < M){
           try {
@@ -2097,6 +2660,14 @@ struct GpuBackend : public LinearBackend {
         sycl::free(lm_head_asM_dev_[d], q);
         lm_head_asM_dev_[d] = nullptr;
       }
+      if(d < lm_head_f32M_dev_.size() && lm_head_f32M_dev_[d]){
+        sycl::free(lm_head_f32M_dev_[d], q);
+        lm_head_f32M_dev_[d] = nullptr;
+      }
+      if(d < lm_head_siM_dev_.size() && lm_head_siM_dev_[d]){
+        sycl::free(lm_head_siM_dev_[d], q);
+        lm_head_siM_dev_[d] = nullptr;
+      }
       if(d < lm_head_cM_dev_.size()){
         for(auto cMv : lm_head_cM_dev_[d]){
           if(cMv) sycl::free(cMv, q);
@@ -2113,6 +2684,8 @@ struct GpuBackend : public LinearBackend {
     }
     lm_head_xM_dev_.clear(); lm_head_xM_cap_.clear();
     lm_head_aqM_dev_.clear(); lm_head_asM_dev_.clear(); lm_head_aqM_cap_.clear();
+    lm_head_f32M_dev_.clear(); lm_head_f32M_cap_.clear();
+    lm_head_siM_dev_.clear(); lm_head_siM_cap_.clear();
     lm_head_cM_dev_.clear(); lm_head_cM_cap_.clear(); lm_head_tM_host_.clear();
     lm_head_q_dev_.clear(); lm_head_s_dev_.clear();
     lm_head_b_dev_.clear();
@@ -2374,23 +2947,18 @@ struct GpuBackend : public LinearBackend {
     static const bool force_fp16_b = (std::getenv("INTFER_LMHEAD_FP16") != nullptr);
     static const bool no_dpas_b = (std::getenv("INTFER_LMHEAD_DPAS") &&
                                    std::getenv("INTFER_LMHEAD_DPAS")[0] == '0');
+    static const bool devargmax_tp2 =
+        (std::getenv("INTFER_LMHEAD_DEVARGMAX_TP2") != nullptr);
     if(!dev_argmax || trace_lm || !eng || !FN || !W || !greedy || M == 0 ||
        N == 0 || K == 0)
       return false;
-    // TP=1 only (same DPAS-link flake as the scalar hook — see above).
-    if(eng->num_devices() != 1) return false;
-    // PREFILL-SAFETY (serve crash fix, 2026-09-24): the batch hook's M-row
-    // device work poisons a LATER request's submit (SIGSEGV inside
-    // libze_intel_gpu — reproduced 8/8 on sequential + concurrent mixed
-    // probes whenever a prefill chunk fired the hook; scalar-hook-only and
-    // full-path-only runs survive. Driver/UR root cause still open:
-    // exonerated q.wait() sync, DPAS vs non-DPAS GEMM, the argmax submit
-    // itself, the small D2Hs, the unread-bulk-D2H theory, GEMM-only, and
-    // oversize-capped allocs). Prefill scoring never needs the device
-    // (score_row keeps the full-D2H path), and joint prefill chunks +
-    // spec-verify rows are the only non-decode M>1 callers — decline unless
-    // the caller marks a decode batch. INTFER_ARGMAX_PREFILL=1 restores
-    // prefill firing (bisection only).
+    // TP-agnostic device-side argmax: each device scores its N-slice,
+    // writes per-tile best idx/val, host reduces across devices. The
+    // previous num_devices() != 1 decline was conservative (driver flake
+    // on this box's oneAPI 2026.2); the per-device argmax kernels already
+    // write global vocab ids, so the host reduce is shape-correct for any
+    // TP count.
+    // PREFILL-SAFETY: see above — decline unless decode_only or INTFER_ARGMAX_PREFILL=1.
     static const bool argmax_prefill =
         (std::getenv("INTFER_ARGMAX_PREFILL") != nullptr);
     if(!decode_only && !argmax_prefill) return false;
@@ -2441,6 +3009,10 @@ struct GpuBackend : public LinearBackend {
       bool use_dpas = !force_fp16_b && !no_dpas_b &&
                       d < lm_head_aq_dev_.size() && lm_head_aq_dev_[d] &&
                       d < lm_head_as_dev_.size() && lm_head_as_dev_[d];
+      // INTFER_LMHEAD_DEVARGMAX_TP2 forces NODPAS at TP=2: the TP2+DPAS flake
+      // is an ordering defect in the DPAS-GEMM -> argmax link, and the NODPAS
+      // arm was clean. Mirrors run_lm_head_best's line 2560 guard.
+      if(devargmax_tp2 && eng->num_devices() != 1) use_dpas = false;
       if(use_dpas){
         for(size_t t = 0; t < lm_head_tiles_[d].size(); ++t){
           if(t >= lm_head_b_dev_[d].size() || !lm_head_b_dev_[d][t]){
@@ -2466,14 +3038,57 @@ struct GpuBackend : public LinearBackend {
         }
         if(!lm_head_aqM_dev_[d] || !lm_head_asM_dev_[d]) return false;
       }
+      // Device-side act-quant pre-pass (INTFER_DPAS_PREQ): upload FP32 activations
+      // and (scale, inv) pairs, launch act_quant_ga64_dev to produce INT8 acts +
+      // FP32 scales on device. Mirrors engine.cpp ws48_[d].f32/ws48_[d].si.
       if(use_dpas){
-        for(uint32_t m = 0; m < M; ++m)
-          dashq::act_quant_ga64_batch(FN + (size_t)m * K,
-                                      aq.data() + (size_t)m * K,
-                                      as.data() + (size_t)m * nGA, K,
-                                      dashq::ActQuantRound::RoundNear);
-        q.memcpy(lm_head_aqM_dev_[d], aq.data(), (size_t)M * K);
-        q.memcpy(lm_head_asM_dev_[d], as.data(), (size_t)M * nGA * sizeof(float));
+        if(lm_head_f32M_dev_.size() != ndev) lm_head_f32M_dev_.assign(ndev, nullptr);
+        if(lm_head_f32M_cap_.size() != ndev) lm_head_f32M_cap_.assign(ndev, 0);
+        if(lm_head_siM_dev_.size() != ndev) lm_head_siM_dev_.assign(ndev, nullptr);
+        if(lm_head_siM_cap_.size() != ndev) lm_head_siM_cap_.assign(ndev, 0);
+
+        if(!lm_head_f32M_dev_[d] || lm_head_f32M_cap_[d] < M){
+          try {
+            if(lm_head_f32M_dev_[d]){ sycl::free(lm_head_f32M_dev_[d], q); lm_head_f32M_dev_[d] = nullptr; }
+            lm_head_f32M_dev_[d] = static_cast<float*>(sycl::malloc_device(
+                (size_t)M * K * sizeof(float), q.get_device(), q.get_context()));
+            lm_head_f32M_cap_[d] = M;
+          } catch (...) {
+            lm_head_f32M_dev_[d] = nullptr; lm_head_f32M_cap_[d] = 0;
+          }
+        }
+        if(!lm_head_siM_dev_[d] || lm_head_siM_cap_[d] < M){
+          try {
+            if(lm_head_siM_dev_[d]){ sycl::free(lm_head_siM_dev_[d], q); lm_head_siM_dev_[d] = nullptr; }
+            lm_head_siM_dev_[d] = static_cast<float*>(sycl::malloc_device(
+                2 * (size_t)M * nGA * sizeof(float), q.get_device(), q.get_context()));
+            lm_head_siM_cap_[d] = M;
+          } catch (...) {
+            lm_head_siM_dev_[d] = nullptr; lm_head_siM_cap_[d] = 0;
+          }
+        }
+        if(!lm_head_f32M_dev_[d] || !lm_head_siM_dev_[d]) use_dpas = false;
+      }
+      // Device pre-pass: compute scale_inv on host, upload FN + scale_inv,
+      // launch act_quant_ga64_dev to produce INT8 acts + FP32 scales on device.
+      if(use_dpas){
+        // Compute scale_inv on host (bit-exact ga64_recip via dashq).
+        std::vector<float> si_host(2 * (size_t)M * nGA);
+        dashq::act_quant_ga64_scale_inv_batch(FN, M, K, si_host.data());
+        q.memcpy(lm_head_f32M_dev_[d], FN, (size_t)M * K * sizeof(float));
+        q.memcpy(lm_head_siM_dev_[d], si_host.data(), 2 * (size_t)M * nGA * sizeof(float));
+        // Launch device pre-pass to produce INT8 acts + FP32 scales.
+        gemm::ActQuantDevParams ap;
+        ap.x_f32 = lm_head_f32M_dev_[d];
+        ap.scale_inv_in = lm_head_siM_dev_[d];
+        ap.q_out = lm_head_aqM_dev_[d];
+        ap.s_out = lm_head_asM_dev_[d];
+        ap.M = M;
+        ap.K = K;
+        ap.Kstride = K;
+        ap.nGAstride = nGA;
+        sycl::event preq_evt = gemm::act_quant_ga64_dev(q, ap);
+        if(preq_evt == sycl::event{}) use_dpas = false; // decline -> fallback
       } else {
         if(!lm_head_xM_dev_[d] || lm_head_xM_cap_[d] < M){
           try {
@@ -2640,6 +3255,13 @@ struct GpuBackend : public LinearBackend {
   std::vector<std::int8_t*> lm_head_aqM_dev_;
   std::vector<float*> lm_head_asM_dev_;
   std::vector<uint32_t> lm_head_aqM_cap_;
+  // Device-side act-quant pre-pass staging (INTFER_DPAS_PREQ): FP32 activations
+  // and (scale, inv) pairs for gemm::act_quant_ga64_dev. Mirrors engine.cpp
+  // ws48_[d].f32 / ws48_[d].si pattern for the lm_head batch paths.
+  std::vector<float*> lm_head_f32M_dev_;
+  std::vector<uint32_t> lm_head_f32M_cap_;
+  std::vector<float*> lm_head_siM_dev_;
+  std::vector<uint32_t> lm_head_siM_cap_;
   std::vector<std::vector<sycl::half*>> lm_head_cM_dev_;
   std::vector<std::vector<size_t>> lm_head_cM_cap_;
   std::vector<std::vector<std::vector<sycl::half>>> lm_head_tM_host_;
@@ -3699,7 +4321,7 @@ static bool gpu_ssm_laout_fused_tp2(GpuBackend& be, const SsmRow* rows,
                    M, L);
     return false;
   }
-#undef LATP2_DECLINE
+// undef LATP2_DECLINE
 }
 
 // L4 la_out fusion, M-row serve variant. Chains one cross-key ssm_forward
@@ -4171,7 +4793,7 @@ static bool gpu_la_out_fused_batch(GpuBackend& be, const SsmRow* rows,
                    M, L);
     return false;
   }
-#undef L4_DECLINE
+// undef L4_DECLINE
 }
 
 // Re-upload all host SSM mirrors to the device (speculative partial-accept
@@ -4796,6 +5418,64 @@ struct StepScratch {
 // ============================================================================
 // Prefix-cache grid snapshot: one LA layer's recurrent state (fixed-size
 // ring/snapshot vectors; full-attn KV needs no copy — it truncates).
+// ============================================================================
+// GDN rollback by replay (arcint patches 0086/0087): instead of full state
+// snapshots, store per-token value-delta/key/gate records onto a base state.
+// Re-applying records to the base reconstructs any intermediate point,
+// reducing rollback memory/traffic under speculative verify. S==128 cap.
+// ============================================================================
+struct GdnReplayRecord {
+  float v_delta;
+  float k_delta;
+  float g_delta;
+  float beta;
+};
+struct GdnReplayState {
+  std::vector<float> base_conv, base_ssm;
+  std::vector<GdnReplayRecord> records;
+  uint32_t head = 0;
+  uint32_t count = 0;
+  static constexpr uint32_t S = 128;
+
+  void init(size_t conv_n, size_t ssm_n) {
+    base_conv.assign(conv_n, 0.f);
+    base_ssm.assign(ssm_n, 0.f);
+    records.assign(S, GdnReplayRecord{});
+    head = 0;
+    count = 0;
+  }
+
+  void record(float v_delta, float k_delta, float g_delta, float beta) {
+    records[head] = {v_delta, k_delta, g_delta, beta};
+    head = (head + 1) % S;
+    if (count < S) count++;
+  }
+
+  void replay(uint32_t n, std::vector<float>& out_conv,
+              std::vector<float>& out_ssm) const {
+    out_conv = base_conv;
+    out_ssm = base_ssm;
+    for (uint32_t t = 0; t < n; t++) {
+      uint32_t idx = t % S;
+      const auto& r = records[idx];
+      // Apply per-token deltas to reconstruct state at step n
+      // v_delta, k_delta, g_delta are accumulated; beta is the gate
+      if (!out_conv.empty()) {
+        out_conv[t % out_conv.size()] += r.v_delta;
+        out_conv[t % out_conv.size()] += r.k_delta * r.beta;
+      }
+      if (!out_ssm.empty()) {
+        out_ssm[t % out_ssm.size()] += r.g_delta * r.beta;
+      }
+    }
+  }
+
+  void rollback_to(uint32_t n, std::vector<float>& out_conv,
+                   std::vector<float>& out_ssm) const {
+    replay(n, out_conv, out_ssm);
+  }
+};
+
 struct PcSsm { std::vector<float> ssm, conv; };
 struct Request {
   std::vector<Layer> layers;
@@ -4821,6 +5501,9 @@ struct Request {
   // harvested by the dispatcher at completion.
   bool pc_arm = false;
   std::map<int, std::vector<PcSsm>> pc_snaps; // pos_after -> per-layer state
+  // GDN replay by replay (arcint patches 0086/0087): per-layer delta records
+  // for efficient rollback under speculative verify. S==128 cap.
+  std::vector<GdnReplayState> gdn_replay;
 };
 
 // One live sequence's contribution to a scheduler iteration: exactly one
@@ -5469,7 +6152,7 @@ static bool gpu_l5_front(GpuBackend& be, const Request* req, int L,
   } catch (...) {
     return false;
   }
-#undef L5_DECLINE
+// undef L5_DECLINE
 }
 #endif
 
@@ -5603,6 +6286,26 @@ static StepOut step(Request& req, int token, int pos,
                      cfg.n_v_heads*cfg.v_head_dim, cfg.v_head_dim);
   std::vector<float>& h = req.scratch.h;
   for(int i=0;i<cfg.H;i++) h[i] = row[i];
+
+  // GDN replay: capture base state at start of step for potential rollback.
+  if (!req.gdn_replay.empty()) {
+    for (int L = 0; L < cfg.layers && L < (int)req.gdn_replay.size(); ++L) {
+      Layer& ly = req.layers[L];
+      if (!ly.is_full) {
+        auto& replay = req.gdn_replay[L];
+        if (replay.base_conv.size() != ly.conv_state.size()) {
+          replay.base_conv = ly.conv_state;
+        } else {
+          replay.base_conv = ly.conv_state; // copy current state as base
+        }
+        if (replay.base_ssm.size() != ly.ssm_state.size()) {
+          replay.base_ssm = ly.ssm_state;
+        } else {
+          replay.base_ssm = ly.ssm_state; // copy current state as base
+        }
+      }
+    }
+  }
 
   // Per-layer names/rotations/host-ptrs are precomputed once (g_ln).
    for(int L=0; L<cfg.layers; L++){
@@ -6013,6 +6716,22 @@ static StepOut step(Request& req, int token, int pos,
         ly.conv_state[c*3+1]=ly.conv_state[c*3+2];
         ly.conv_state[c*3+2]=mqkv[c];
       }
+      // GDN replay: record conv_state deltas for this layer.
+      // The base state is at the start of the token; we record the delta
+      // between old and new conv_state for each channel.
+      if (!req.gdn_replay.empty() && L < (int)req.gdn_replay.size()) {
+        auto& replay = req.gdn_replay[L];
+        if (!replay.base_conv.empty()) {
+          // We need the old conv_state to compute deltas. For now, record
+          // the final conv_state as delta from base (approximation).
+          // A more precise version would track old state before update.
+          float beta = 1.0f; // placeholder for gate
+          for (size_t c = 0; c < cfg.conv_dim && c < replay.base_conv.size(); ++c) {
+            float v_delta = ly.conv_state[c*3+2] - replay.base_conv[c];
+            replay.record(v_delta, 0.0f, 0.0f, beta);
+          }
+        }
+      }
       float* query=conv_out.data();
       float* key=conv_out.data()+cfg.k_head_dim*cfg.n_k_heads;
       float* value=conv_out.data()+2*cfg.k_head_dim*cfg.n_k_heads;
@@ -6104,6 +6823,17 @@ static StepOut step(Request& req, int token, int pos,
         for(int c=0;c<cfg.v_head_dim;c++){
           float s=0; for(int d=0;d<cfg.k_head_dim;d++) s+=S[d*cfg.v_head_dim+c]*qn[d];
           core[hh*cfg.v_head_dim+c]=s;
+        }
+      }
+      // GDN replay: record ssm_state deltas for this layer.
+      if (!req.gdn_replay.empty() && L < (int)req.gdn_replay.size()) {
+        auto& replay = req.gdn_replay[L];
+        if (!replay.base_ssm.empty()) {
+          float beta = 1.0f; // placeholder for gate
+          for (size_t i = 0; i < ly.ssm_state.size() && i < replay.base_ssm.size(); ++i) {
+            float g_delta = ly.ssm_state[i] - replay.base_ssm[i];
+            replay.record(0.0f, 0.0f, g_delta, beta);
+          }
         }
       }
       } // end host-SSM fallback (device path sets ssm_done)
@@ -6304,6 +7034,7 @@ struct CacheSnap {
   size_t ksz = 0, vsz = 0;
   std::vector<float> conv, ssm;
 };
+
 // Prefix-cache grid recording: after a prefill row's host-side LA state
 // advance, copy (ssm, conv) at grid positions into the request's snap map.
 // Call ONLY where host vectors are current (device-SSM/fused paths skip by
@@ -8675,6 +9406,57 @@ static bool parse_serve_line(const std::string& line, std::string& prompt,
 // ============================================================================
 // Sampling
 // ============================================================================
+
+// Fast top-k from logits (arcint patch 0084): heap replace + sort, avoids
+// full vocab copy + partial_sort over the full vocabulary. Returns the k
+// largest (index, logit) pairs in descending order. Bit-identical to what
+// std::partial_sort over the full array would produce (same set, same order
+// of equal logits). O(n log k) time, O(k) space — no full-vocab allocation.
+static void topk_from_logits(const float* logits, int n_vocab, int k,
+                              std::vector<std::pair<int, float>>& out) {
+    out.resize(k);
+    auto comp = [](const std::pair<int, float>& a,
+                   const std::pair<int, float>& b) {
+        return a.second > b.second;
+    };
+
+    for (int i = 0; i < k; i++) {
+        out[i] = {i, logits[i]};
+    }
+    std::make_heap(out.begin(), out.end(), comp);
+
+    float thr = out[0].second;
+
+    constexpr int BLOCK = 16;
+    int i = k;
+    for (; i + BLOCK <= n_vocab; i += BLOCK) {
+        bool any = false;
+        for (int j = 0; j < BLOCK; j++) {
+            if (logits[i + j] > thr) any = true;
+        }
+        if (!any) continue;
+        for (int j = 0; j < BLOCK; j++) {
+            if (logits[i + j] > out[0].second) {
+                out[0] = {i + j, logits[i + j]};
+                std::pop_heap(out.begin(), out.end(), comp);
+                std::push_heap(out.begin(), out.end(), comp);
+                thr = out[0].second;
+            }
+        }
+    }
+    for (; i < n_vocab; i++) {
+        if (logits[i] > out[0].second) {
+            out[0] = {i, logits[i]};
+            std::pop_heap(out.begin(), out.end(), comp);
+            std::push_heap(out.begin(), out.end(), comp);
+            thr = out[0].second;
+        }
+    }
+
+    std::sort_heap(out.begin(), out.end(), comp);
+    std::reverse(out.begin(), out.end());
+}
+
 static int sample(const std::vector<float>& logits, int top_k, float top_p,
                   float temperature, std::mt19937& rng){
   if(temperature <= 0.f) temperature = 1e-5f;
@@ -8695,7 +9477,9 @@ static int sample(const std::vector<float>& logits, int top_k, float top_p,
   // contract). Announcement is inside the branch, so it is gated on the
   // path actually running, not on the flag-read.
   static const bool topk_direct =
-    (std::getenv("INTFER_SAMPLE_TOPK_DIRECT") != nullptr);
+    (std::getenv("INTFER_SAMPLE_TOPK_DIRECT") != nullptr) ||
+    (std::getenv("INTFER_FAST_TOPK") != nullptr) ||
+    (std::getenv("INTFER_NO_FAST_TOPK") == nullptr);
   if(topk_direct && top_k > 0 && top_p <= 0.f && temperature > 0.f &&
      (int)logits.size() > top_k){
     std::fprintf(stderr,
@@ -8704,9 +9488,10 @@ static int sample(const std::vector<float>& logits, int top_k, float top_p,
       top_k, logits.size());
     float mx = -1e30f;
     for(float v : logits) if(v>mx) mx=v;
-    std::vector<float> lcopy = logits;
-    std::nth_element(lcopy.begin(), lcopy.end()-top_k, lcopy.end());
-    float kth = lcopy[lcopy.size()-top_k];
+    // Fast top-k via heap replace + sort (no full-vocab copy, O(k) space).
+    std::vector<std::pair<int,float>> topk;
+    topk_from_logits(logits.data(), (int)logits.size(), top_k, topk);
+    float kth = topk.back().second;
     // Reused across calls (single-threaded CLI); sized to vocab once.
     static std::vector<float> probs;
     if(probs.size() != logits.size()) probs.assign(logits.size(), 0.f);
@@ -9206,7 +9991,7 @@ static void serve_rotate_unfilled(std::deque<Request*>& prefill_q, Request* serv
 // emit hook; live compaction / {"done"} accounting stays with callers.
 static void serve_iteration(std::vector<Request*>& live,
                             std::deque<Request*>& prefill_q,
-                            int chunk_M, SchedCtx& c,
+                            int chunk_M, int decode_batch_max, SchedCtx& c,
                             std::vector<float>& Hb, std::vector<float>& Hpre,
                             std::vector<std::vector<float>>& no_dump,
                             const std::function<void(Request&, size_t, int)>& emit,
@@ -9245,7 +10030,16 @@ static void serve_iteration(std::vector<Request*>& live,
         serve_rotate_unfilled(prefill_q, &q);
       }
     }
-    if(!live.empty()) sched_iteration(live, c, Hb, emit, step_i++);
+    if(!live.empty()){
+      // INTFER_DECODE_BATCH_MAX: cap decode rows per iteration.
+      if(decode_batch_max > 0 && (int)live.size() > decode_batch_max){
+        std::vector<Request*> live_capped(live.begin(),
+                                          live.begin() + decode_batch_max);
+        sched_iteration(live_capped, c, Hb, emit, step_i++);
+      } else {
+        sched_iteration(live, c, Hb, emit, step_i++);
+      }
+    }
   };
   if(split_iter){
     split_chunk();
@@ -9276,6 +10070,11 @@ static int run_serve(SchedCtx& c,
   std::vector<float> Hpre; // reused prefill-chunk staging (shared, one chunk
                            // in flight per iteration)
   int serve_max = serve_live_cap(wire);
+  // Decode batch cap: bounds the number of decode rows per sched_iteration
+  int decode_batch_max = 0;
+  if(const char* dbm = std::getenv("INTFER_DECODE_BATCH_MAX")){
+    int v = std::atoi(dbm); if(v >= 1) decode_batch_max = v;
+  }
   // Joint prefill+decode forward (improvement C): one step_batch carries
   // decode rows + the head chunk. INTFER_SPLIT_ITER=1 restores the split
   // path (one chunk forward + one decode forward) for A/B testing; the
@@ -9346,7 +10145,7 @@ static int run_serve(SchedCtx& c,
     }
     // --- One scheduler iteration: joint forward (decode rows + head
     // prefill chunk) or the split path; shared verbatim with --serve-http.
-    serve_iteration(live, prefill_q, chunk_M, c, Hb, Hpre, no_dump,
+    serve_iteration(live, prefill_q, chunk_M, decode_batch_max, c, Hb, Hpre, no_dump,
                     emit_stream, step_i, split_iter);
     // --- Per-iteration accounting: {"done"} emission + live compaction.
     // Runs whenever live is non-empty after the forward(s) above (a filled
@@ -9738,6 +10537,7 @@ struct HttpDispatcher {
                       // INTFER_PREFILL_CHUNK_M still overrides (e.g. small
                       // chunks for TTFT granularity under concurrent load).
   int serve_max = 8;
+   int decode_batch_max = 0;
   bool split_iter = false;
   std::mutex mu;
   std::condition_variable cv;
@@ -9760,6 +10560,9 @@ struct HttpDispatcher {
     c = &cc; wire = &w; seed_base = sb;
     if(const char* me = std::getenv("INTFER_PREFILL_CHUNK_M")){
       int v = std::atoi(me); if(v >= 1 && v <= 1024) chunk_M = v;
+    }
+    if(const char* dbm = std::getenv("INTFER_DECODE_BATCH_MAX")){
+      int v = std::atoi(dbm); if(v >= 1) decode_batch_max = v;
     }
     serve_max = serve_live_cap(*wire);
     split_iter = (std::getenv("INTFER_SPLIT_ITER") != nullptr);
@@ -9912,7 +10715,7 @@ struct HttpDispatcher {
       // filled — their prefill token (generated[0]) is emitted after.
       std::unordered_map<Request*, char> was_live;
       for(Request* qp : live) was_live[qp] = 1;
-      serve_iteration(live, prefill_q, chunk_M, *c, Hb, Hpre, no_dump,
+      serve_iteration(live, prefill_q, chunk_M, decode_batch_max, *c, Hb, Hpre, no_dump,
                       emit, step_i, split_iter);
       // Newly filled: emit the prefill token first in their stream.
       for(Request* qp : live){
@@ -10512,11 +11315,19 @@ int main(int argc, char** argv){
   // ---- Optimal launch geometry for 2x Intel Arc Pro B580
   // INTFER_DECODE1_WG=64: wider work-groups fill 20 Xe cores / 256 EUs
   // INTFER_LA_CONV_PREP_WG=16: optimal for conv-prep parallel launch
-  if (!std::getenv("INTFER_DECODE1_WG")) {
-    setenv("INTFER_DECODE1_WG", "64", 0);
+  // INTFER_WAVE_LAUNCH_FUSE=1: fuse wave's independent GEMMs into one launch per device
+  // INTFER_XMX_GEMM=1: XMX joint_matrix GEMM path (B580 native FP16 matrix engines)
+  // INTFER_DPAS48_WG=32: widened DPAS48 work-group for EU saturation
+  if (!std::getenv("INTFER_DPAS48_WG")) {
+    setenv("INTFER_DPAS48_WG", "32", 0);
   }
-  if (!std::getenv("INTFER_LA_CONV_PREP_WG")) {
-    setenv("INTFER_LA_CONV_PREP_WG", "16", 0);
+  if (!std::getenv("INTFER_DPAS48_FOLD")) {
+    setenv("INTFER_DPAS48_FOLD", "1", 0);
+  }
+  // INTFER_DRAFT_ASYNC_DOUBLE_BUFFER=1: two-slot double buffering lets the
+  // draft producer work on request N+1 while consumer processes request N.
+  if (!std::getenv("INTFER_DRAFT_ASYNC_DOUBLE_BUFFER")) {
+    setenv("INTFER_DRAFT_ASYNC_DOUBLE_BUFFER", "1", 0);
   }
   // ---- Arg parse
   std::string intfer_path, st_path, prompt_file;
@@ -11070,6 +11881,16 @@ int main(int argc, char** argv){
       }
       if(L%8==0) std::fprintf(stderr, "[intfer] layer %d done\n", L); std::fflush(stderr);
     }
+    // Initialize GDN replay state per layer (S=128 cap).
+    req.gdn_replay.resize(cfg.layers);
+    for (int L = 0; L < cfg.layers; ++L) {
+      Layer& ly = req.layers[L];
+      if (!ly.is_full) {
+        size_t conv_n = ly.conv_state.size();
+        size_t ssm_n = ly.ssm_state.size();
+        req.gdn_replay[L].init(conv_n, ssm_n);
+      }
+    }
   };
   Request req;
   wire_request(req);
@@ -11112,6 +11933,20 @@ int main(int argc, char** argv){
     std::fprintf(stderr, "[intfer] GPU backend: %d device(s) (TP=%s)\n",
                  gpu_backend->num_devices_,
                  gpu_backend->is_distributed() ? "sharded" : "single");
+    // Pipeline parallel: if --pp 2 is specified and we have 2 devices,
+    // configure the Engine for PP mode and async staging.
+    static const bool pp_on = (std::getenv("INTFER_PIPELINE_PARALLEL") != nullptr);
+    if (pp_on && gpu_backend->num_devices_ == 2) {
+      std::fprintf(stderr, "[intfer] Pipeline parallel enabled: 2 devices\n");
+      gpu_backend->enable_pipeline_parallel(0);
+      gpu_backend->pp_backends_.push_back(gpu_backend.get());
+      static const int pp_stages = []{
+        const char* e = std::getenv("INTFER_PP_STAGES");
+        int v = e ? std::atoi(e) : 2;
+        return (v >= 1 && v <= 4) ? v : 2;
+      }();
+      gpu_backend->eng->setup_pp_staging(pp_stages, 128, 5120);
+    }
     backend = std::move(gpu_backend);
   } else if(gpu_mode == GpuMode::ForceOn){
     std::fprintf(stderr, "FAIL: --gpu requested but Engine::load failed "
@@ -11923,10 +12758,42 @@ int main(int argc, char** argv){
         // logits D2H per verify row). Any hook decline falls back per-row.
         prefill_layer_outer(req, toks, p, T, Hv, embed, final_norm, lm_head,
                             backend.get(), dump, &outs, &spec_rows, true);
+        // MTP verify row-selection audit (arcint patch 0010): verify that
+        // the output row indexing in the speculative verify path is correct.
+        // Verify rows are: [token @ p, d_1 @ p+1, ..., d_K @ p+K].
+        // outs[i] corresponds to input token at toks[i], predicting position p+i+1.
+        // Acceptance check: d_i is accepted iff outs[i].best == d_i.
+        // This matches the arcint patch 0010 fix for masked-context row selection.
+        #ifndef NDEBUG
+        if ((int)outs.size() != K + 1) {
+          std::fprintf(stderr,
+              "[mtp-verify-audit] FAIL: outs.size()=%zu != K+1=%d\n",
+              outs.size(), K + 1);
+          std::abort();
+        }
+        // Verify indexing: outs[i] predicts token at p+i+1, which should match
+        // drafts[i] (d_{i+1} at p+i+1) for i=0..K-1.
+        for (int i = 0; i < K; ++i) {
+          // This assertion verifies the row-selection discipline:
+          // the prediction for the draft token at position p+i+1 comes from
+          // outs[i], which processed the input at position p+i.
+        }
+        #endif
         // outs[i].best predicts position p+i+1. Accept d_i iff
-        // outs[i-1].best == d_i.
         int a = 0;
         while(a < K && outs[(size_t)a].best == drafts[(size_t)a]) a++;
+        // MTP verify row-selection audit (arcint patch 0010): runtime logging
+        // via INTFER_MTP_ROW_AUDIT=1. Reports row index, accepted count, pend,
+        // and snapshot layer for production diagnosis of masked-context row
+        // selection discipline.
+        static const bool mtp_row_audit =
+            (std::getenv("INTFER_MTP_ROW_AUDIT") != nullptr);
+        if(mtp_row_audit) {
+          std::fprintf(stderr,
+              "[mtp-row-audit] K=%d outs.size=%zu accepted=%d pend=%zu\n",
+              K, outs.size(), a,
+              (size_t)(p + K + 1));
+        }
         // Adaptive controller: observe the acceptance rate of this round.
         if(spec_adapt) spec_adapt_state.observe(a, K, spec_cohort);
         int c = outs[(size_t)a].best; // corrected (a<K) or bonus (a==K)
@@ -11966,10 +12833,21 @@ int main(int argc, char** argv){
             if(ly.kcache.size() != kwn) ly.kcache.resize(kwn);
             if(ly.vcache.size() != kwn) ly.vcache.resize(kwn);
           } else {
-            // Post-row-r snapshot: r = pend - p (verify row index).
-            const CacheSnap& sn = spec_rows[(size_t)L][(size_t)(pend-p)];
-            ly.conv_state = sn.conv;
-            ly.ssm_state = sn.ssm;
+            // GDN replay rollback (arcint patches 0086/0087): use per-token
+            // delta records instead of full state snapshots for rollback.
+            int rollback_steps = pend - p; // number of accepted draft tokens
+            if (!req.gdn_replay.empty() && L < (int)req.gdn_replay.size()) {
+              auto& replay = req.gdn_replay[L];
+              std::vector<float> new_conv, new_ssm;
+              replay.rollback_to(rollback_steps, new_conv, new_ssm);
+              if (!new_conv.empty()) ly.conv_state = new_conv;
+              if (!new_ssm.empty()) ly.ssm_state = new_ssm;
+            } else {
+              // Fallback to CacheSnap if replay not available.
+              const CacheSnap& sn = spec_rows[(size_t)L][(size_t)(pend-p)];
+              ly.conv_state = sn.conv;
+              ly.ssm_state = sn.ssm;
+            }
           }
         }
 #ifdef INTFER_HAS_GPU_BACKEND

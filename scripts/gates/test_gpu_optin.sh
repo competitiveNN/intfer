@@ -1324,7 +1324,7 @@ for tp in $TPS; do
     [ "$(xmx_stream_of "$1")" = "$2" ] && ! grep -aq '\[xmx-gemm\]' "$1"
   }
   # shellcheck disable=SC2086
-  for xmx_env in "INTFER_XMX_GEMM=1" "INTFER_XMX_GEMM=1 INTFER_XMX_TILE_SCHED=1"; do
+  for xmx_env in "INTFER_XMX_GEMM=1" "INTFER_XMX_GEMM=1 INTFER_NO_XMX_TILE_SCHED=1"; do
     XM_OUT="$(mktemp)"; XM_ERR="$(mktemp)"
     env $xmx_env "$BIN" --gpu --tp "$tp" -m "$MODEL" -p "$PROMPT" -n "${N:-4}" --no-stream --ids $TOK >"$XM_OUT" 2>"$XM_ERR"; XM_RC=$?
     if [ "$XM_RC" -ne 0 ]; then

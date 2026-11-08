@@ -388,31 +388,41 @@ bool dpas_tiled_enabled() {
   return enabled && !dpas_row_enabled();
 }
 
-// Device act-quant pre-pass opt-in (default OFF). Host-side read, same
-// getenv/static rule as dpas_row_enabled(). The pre-pass is bit-exact (same
-// GA64 HalfAway contract as dashq::act_quant_ga64_batch) — it moves the
-// quant from host to device, it does not change the arithmetic.
+// Device act-quant pre-pass: default ON. Moves the act quant from host to
+// device — reduces host work + upload by one FP32→INT8 conversion per row.
+// Bit-exact (same GA64 HalfAway contract as dashq::act_quant_ga64_batch).
+// Opt-out via INTFER_NO_DPAS_PREQ=1.
 bool dpas_preq_enabled() {
-  const char* env = std::getenv("INTFER_DPAS_PREQ");
-  static const bool enabled = (env && env[0] == '1' && env[1] == '\0');
-  return enabled;
+  const char* env = std::getenv("INTFER_NO_DPAS_PREQ");
+  return (env == nullptr || env[0] != '1');
 }
 
-// DPAS row-fold hoist opt-in (default OFF). Same getenv/static rule as the
-// flags above. Pure work hoist: the values moved out of the tile loop are
-// exact int32 sums of the int8 activation codes, so this cannot change a
-// result — it only stops every 16-N tile WI from recomputing them.
+// DPAS row-fold hoist: default ON. Pure work hoist — exact int32 sums of
+// the int8 activation codes moved out of the tile loop, cannot change results.
+// Opt-out via INTFER_NO_DPAS48_FOLD=1.
 bool dpas_fold_enabled() {
-  const char* env = std::getenv("INTFER_DPAS48_FOLD");
-  static const bool enabled = (env && env[0] == '1' && env[1] == '\0');
-  return enabled;
+  const char* env = std::getenv("INTFER_NO_DPAS48_FOLD");
+  return (env == nullptr || env[0] != '1');
 }
 
 // INTFER_WAVE_LAUNCH_FUSE: fuse a wave's independent GEMMs into one launch per
-// device (see run_linear_wave). Default OFF; PRESENCE enables, matching the
-// opt-in convention.
+// device (see run_linear_wave). Default ON via main.cpp setenv; opt-out via
+// INTFER_NO_WAVE_LAUNCH_FUSE=1.
 bool wave_launch_fuse_enabled() {
-  return std::getenv("INTFER_WAVE_LAUNCH_FUSE") != nullptr;
+  const char* env = std::getenv("INTFER_NO_WAVE_LAUNCH_FUSE");
+  return (env == nullptr || env[0] != '1');
+}
+
+// INTFER_SYNC_TRIM: bitmask for sync discipline (arcint patch 0083).
+//   Bit 1: skip redundant waits/syncs when nothing queued (disabled under PP)
+//   Bit 2: keep rotation matrices device-resident
+//   Bit 4: batch backend-sampled ids into one readback
+// Default ON for bits 2 and 4. Bit 1 off by default (PP-compatible).
+// Opt-out via INTFER_SYNC_TRIM=0 (clears all bits).
+int sync_trim_mask() {
+  const char* env = std::getenv("INTFER_SYNC_TRIM");
+  int mask = env ? std::atoi(env) : 6; // bits 2 and 4 by default
+  return mask & 7; // clamp to bits 1,2,4
 }
 
 // Build a per-device GemmWeightBuffers view over rows [start,end) of a tensor's
@@ -766,8 +776,12 @@ void Engine::release_shard(int tensor_index) {
   // run_linear_tp waits on kernel events before readback, so by the time a
   // later begin_layer() releases this shard no kernel can still reference
   // it. Belt-and-braces queue sync (already complete => ~free).
+  // INTFER_SYNC_TRIM bit 1: skip redundant waits when nothing queued,
+  // disabled under PP (pp_num_stages_ > 0).
   for (size_t d = 0; d < devices_.size(); ++d) {
-    devices_[d].queue.wait();
+    if ((sync_trim_mask() & 1) == 0 || pp_num_stages_ > 0) {
+      devices_[d].queue.wait();
+    }
     size_t code_bytes = sc.has_host_cache && d < sc.code_host.size()
         ? sc.code_host[d].size() : 0;
     size_t scale_bytes = sc.has_host_cache && d < sc.scale_host.size()
@@ -1466,7 +1480,7 @@ void Engine::run_linear_tp_dpas48(int tensor_index,
         (kernel_evt == sycl::event{}) || (kernel_evt == dep);
     if (declined) kernel_evt = gemm::quant_gemm_dpas48(q, p, dep);
     kernel_events.push_back(kernel_evt);
-    // INTFER_TILE_SCHED (PLAN.md 1.3, default OFF): the prefill tiled kernel
+    // INTFER_TILE_SCHED (PLAN.md 1.3, default ON via INTFER_NO_TILE_SCHED): the prefill tiled kernel
     // can run its n_blocks tiles from a per-device SLM work-stealing claim
     // queue instead of the fixed block%WG assignment. It is a pure dispatch
     // change (each tile computes the same dot products in the same order),
@@ -1491,10 +1505,10 @@ void Engine::run_linear_tp_dpas48(int tensor_index,
       if (!announced_ts) {
         announced_ts = true;
         std::fprintf(stderr,
-                     "[tile-sched] INTFER_TILE_SCHED=%s n_blocks=%u nWG=%u "
-                     "(per-device SLM work-stealing claim queue)\n",
-                     (std::getenv("INTFER_TILE_SCHED") != nullptr) ? "on"
-                                                                  : "off",
+                     "[tile-sched] INTFER_NO_TILE_SCHED=%s n_blocks=%u nWG=%u "
+                     "(per-device SLM work-stealing claim queue, default ON)\n",
+                     (std::getenv("INTFER_NO_TILE_SCHED") != nullptr) ? "on"
+                                                                     : "off",
                      n_blocks, nWG_path);
         std::fflush(stderr);
       }
@@ -1584,7 +1598,7 @@ void Engine::run_linear_tp(int tensor_index, const std::vector<float>& x,
     return;
   }
  
-  // INTFER_FUSE_ACT (default OFF): an MLP's gate and up consume the SAME host
+  // INTFER_FUSE_ACT (default ON): an MLP's gate and up consume the SAME host
   // activation vector, so the sequential path converts and uploads identical bits
   // twice. Skipping the second is BIT-EXACT by construction -- the destination
   // already holds exactly the bytes this call would write -- and it removes a
@@ -1592,12 +1606,12 @@ void Engine::run_linear_tp(int tensor_index, const std::vector<float>& x,
   //
   // It removes HOST work only: no launch is added or removed, and no arithmetic
   // is touched, so it is the "exact" branch of the fusion directive rather than
-  // a tolerance question. With the flag OFF the cache is never consulted and
-  // never written, so the default path is byte-for-byte the old one.
+  // a tolerance question. Default ON (bit-exact by construction); opt-out via
+  // INTFER_NO_FUSE_ACT=1. INTFER_FUSE_ACT=0 also disables for bisection.
   const char* fa = std::getenv("INTFER_FUSE_ACT");
   static const bool fuse_act =
-      (fa && fa[0] == '1' && fa[1] == '\0') &&
-      (std::getenv("INTFER_NO_FUSE_ACT") == nullptr);
+      (std::getenv("INTFER_NO_FUSE_ACT") == nullptr) &&
+      (fa == nullptr || (fa[0] == '1' && fa[1] == '\0'));
   // A hit needs THREE things to agree, and the third is the one the first
   // version was missing. The key alone is an address; `x` is a
   // std::vector<float>& and a vector that is assigned into keeps its heap
@@ -1688,7 +1702,7 @@ void Engine::run_linear_tp(int tensor_index, const std::vector<float>& x,
       const uint32_t gx = (M / 16);
       const uint32_t gy = (N_local / 16);
       const uint32_t n_tiles = gx * gy;
-      const bool ts_env = (std::getenv("INTFER_XMX_TILE_SCHED") != nullptr);
+      const bool ts_env = (std::getenv("INTFER_NO_XMX_TILE_SCHED") == nullptr);
       const uint32_t nWG = ts_env ? 16u : n_tiles;
       if (xmx_tile_ctr.size() < devices_.size())
         xmx_tile_ctr.resize(devices_.size(), 0);
@@ -2283,7 +2297,7 @@ bool Engine::run_mlp_gateup(int gate_ti, int up_ti,
       }
       if ((xmx_ran_g[d] || xmx_ran_u) && !xmx_announced) {
         xmx_announced = true;
-        const bool ts = (std::getenv("INTFER_XMX_TILE_SCHED") != nullptr);
+        const bool ts = (std::getenv("INTFER_NO_XMX_TILE_SCHED") == nullptr);
         std::fprintf(stderr,
                      "[xmx-gemm] ACTIVE on the fused gate+up launch "
                      "(INTFER_XMX_GEMM=1, M=%u Nl_g=%u Nl_u=%u K=%u)\n"
@@ -3214,7 +3228,7 @@ void Engine::run_linear_wave(const LinearWaveItem* items, size_t n,
     xmx_tile_ctr.resize(devices_.size(), 0);
   const bool xmx_ts_env =
       (xmx_env != nullptr) &&
-      (std::getenv("INTFER_XMX_TILE_SCHED") != nullptr);
+      (std::getenv("INTFER_NO_XMX_TILE_SCHED") == nullptr);
   std::vector<sycl::event> kernel_events;
   kernel_events.reserve(devices_.size() * nl);
   for (size_t d = 0; d < devices_.size(); ++d) {

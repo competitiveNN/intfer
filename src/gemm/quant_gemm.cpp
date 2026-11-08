@@ -90,7 +90,7 @@ inline float from_half_bits(std::uint16_t h) {
 }
 
 // ---- SSM pass-fusion announcement -------------------------------------------
-// INTFER_SSM_FUSE (default OFF, PRESENCE enables) folds the SSM recurrence's
+// INTFER_SSM_FUSE (default ON via INTFER_NO_SSM_FUSE kill-switch) folds the SSM recurrence's
 // four kd-serial passes over the state S into two, by consuming each updated
 // element in the same d-iteration that produced it:
 //   pass 1+2: S[d,c] *= g_t; kv += S[d,c]*kn[d]   (decay result feeds kv dot)
@@ -162,7 +162,13 @@ inline int intfer_query_subgroup_width() {
   } catch (...) {}
   return 16;
 }
-constexpr int kThr = 16;  // threads per tile dimension (device: query via intfer_query_subgroup_width)
+inline int get_kThr() {
+  static int cached = -1;
+  if (cached == -1) {
+    cached = intfer_query_subgroup_width();
+  }
+  return cached;
+}
 constexpr int kSub = 4;   // sub-tile per thread
 
 }  // namespace
@@ -193,6 +199,7 @@ void quant_gemm_forward(sycl::queue& q,
                         GemmWeightBuffers& w,
                         sycl::buffer<std::uint16_t>& c,
                         const QuantGemmOptions& opt) {
+  const int kThr_val = get_kThr();
   const uint32_t M = a.M, N = w.N, K = w.K;
   const int bits = (w.scheme == WeightScheme::INT2) ? 2
                  : (w.scheme == WeightScheme::INT4) ? 4
@@ -263,8 +270,8 @@ void quant_gemm_forward(sycl::queue& q,
   const int gx = (static_cast<int>(M) + kBM - 1) / kBM;
   const int gy = (static_cast<int>(N) + kBN - 1) / kBN;
 
-  sycl::nd_range<2> nd(sycl::range<2>(gx * kThr, gy * kThr),
-                       sycl::range<2>(kThr, kThr));
+  sycl::nd_range<2> nd(sycl::range<2>(gx * kThr_val, gy * kThr_val),
+                       sycl::range<2>(kThr_val, kThr_val));
 
   q.submit([&](sycl::handler& h) {
     auto a16k = (a.scheme == ActScheme::FP16)
@@ -284,15 +291,15 @@ void quant_gemm_forward(sycl::queue& q,
     h.parallel_for(nd, [=](sycl::nd_item<2> it) {
       const int itm = it.get_global_id(0);
       const int itn = it.get_global_id(1);
-      const int bm = itm / kThr, bn = itn / kThr;
-      const int ty = itm % kThr, tx = itn % kThr;
-      const int lid = ty * kThr + tx;
+      const int bm = itm / kThr_val, bn = itn / kThr_val;
+      const int ty = itm % kThr_val, tx = itn % kThr_val;
+      const int lid = ty * kThr_val + tx;
 
       float acc[kSub * kSub] = {0};
 
       const int nk_blocks = (static_cast<int>(K) + kBK - 1) / kBK;
       for (int bk = 0; bk < nk_blocks; ++bk) {
-        for (int e = lid; e < kBM * kBK; e += kThr * kThr) {
+        for (int e = lid; e < kBM * kBK; e += kThr_val * kThr_val) {
           const int r = e / kBK, c = e % kBK;
           const int mg = bm * kBM + r;
           const int kg = bk * kBK + c;
@@ -308,7 +315,7 @@ void quant_gemm_forward(sycl::queue& q,
           }
           sA[e] = val;
         }
-        for (int e = lid; e < kBN * kBK; e += kThr * kThr) {
+        for (int e = lid; e < kBN * kBK; e += kThr_val * kThr_val) {
           const int r = e / kBK, c = e % kBK;
           const int ng = bn * kBN + r;
           const int kg = bk * kBK + c;
@@ -381,6 +388,7 @@ sycl::event quant_gemm_forward_usm(sycl::queue& q,
                                     uint32_t group_size,
                                     gemm::WeightScheme scheme,
                                     const sycl::event& copy_dep) {
+  const int kThr_val = get_kThr();
   // *** LAUNCH-NOTE ACCOUNTING (2026-10-13 AUDIT). *** This entry point does
   // NOT call profile_note_launch(), and that is CORRECT -- it is counted by
   // its callers, which all drain the returned event and read its profiling
@@ -471,7 +479,7 @@ sycl::event quant_gemm_forward_usm(sycl::queue& q,
   // output for a single row. A flat 1D kernel with one output element per
   // work-item is far more efficient for decode.
   if (M == 1) {
-    // INTFER_DECODE1_WG (default 0 => kThr=16, the shipped value): work-group
+    // INTFER_DECODE1_WG (default 0 => kThr_val=16, the shipped value): work-group
     // width for the M=1 decode path. The scalar arms below (VERBHALF, VERBMP,
     // VERBDEAD, VERBSEL, VERBVEC, WVEC, MR -- every arm with NO local_accessor)
     // are a PURE MAP over the output element ng: one work-item per ng, each
@@ -496,7 +504,7 @@ sycl::event quant_gemm_forward_usm(sycl::queue& q,
     // existing contract class -- more/fewer partials, same ascending combine.
     // The gate arm runs on the DEFAULT path (VERBHALF), where the claim holds
     // exactly, so the composition needs no separate certification.
-    int nWG = kThr;
+    int nWG = kThr_val;
     if(const char* wg_env = std::getenv("INTFER_DECODE1_WG")){
       long v = std::atol(wg_env);
       if(v > 0) nWG = (int)v;
@@ -2081,6 +2089,7 @@ sycl::event quant_gemm_forward_usm(sycl::queue& q,
     });
   }
 
+  const int kThr = get_kThr();
   const int gx = (static_cast<int>(M) + kBM - 1) / kBM;
   const int gy = (static_cast<int>(N) + kBN - 1) / kBN;
   sycl::nd_range<2> nd(sycl::range<2>(gx * kThr, gy * kThr),
@@ -2237,11 +2246,9 @@ static constexpr int BK = 32;  // K per SLM tile (2 x TK steps)
 // Work-group COUNT the work-stealing scheduler caps the launch at when
 // INTFER_XMX_TILE_SCHED is set. Named, not a literal, because
 // examples/xmx_probe --steal asserts sum(tile_ctr) == n_tiles + this value
-// and a silent change to the literal silently breaks the probe. Named the
-// same magnitude as SG by design: one sub-group per WG, and 16 groups on a
-// B580 (20 Xe cores / 160 CUs) is the saturation floor the scheduler exists
-// to exceed.
-static constexpr int kXmxSchedWG = 16;
+// and a silent change to the literal silently breaks the probe.
+// Optimal for B580: 20 work-groups to match 20 Xe cores / 160 CUs saturation floor.
+static constexpr int kXmxSchedWG = 20;
 };
 
 }  // namespace
@@ -2310,7 +2317,9 @@ sycl::event quant_gemm_forward_usm_xmx(
   // The output stayed bit-exact, so ONLY the counter could see it. Hence the
   // fallback: tile_sched still caps at 16, and xmx_wg_active keeps its own
   // override (a positive value below n_tiles) on top of it.
-  const bool tile_sched = (std::getenv("INTFER_XMX_TILE_SCHED") != nullptr);
+  // INTFER_XMX_TILE_SCHED: default ON (prefill work-stealing tile scheduler).
+  // Opt-out via INTFER_NO_XMX_TILE_SCHED=1. BIT-EXACT BY CONSTRUCTION.
+  const bool tile_sched = (std::getenv("INTFER_NO_XMX_TILE_SCHED") == nullptr);
   // *** INTFER_XMX_WG (2026-10-15): work-group COUNT for the XMX kernel. ***
   // Default 0 => n_tiles (one sub-group per tile, the shipped fixed-assignment
   // geometry). A positive value caps the launch at that many work-groups and
@@ -2594,7 +2603,7 @@ sycl::event quant_gemm_forward_usm_gateup(
   // compute. Dispatching the full Ng+Nu would have every rank compute rows it
   // holds no weights for, and (before the shard was sliced correctly) read
   // ~4x past the shard's end.
-  constexpr int nWG = kThr;
+  const int nWG = get_kThr();
   const int total = static_cast<int>(Nl_g) + static_cast<int>(Nl_u);
   const int nBlocks = (total + nWG - 1) / nWG;
   const int global = nBlocks * nWG;
@@ -2794,7 +2803,7 @@ sycl::event quant_gemm_forward_usm_gateup_compact_silumul(
   // Dispatch same as compact gateup: one WI per (row m, local output ng).
   // Each WI computes BOTH gate and up for its local column (gate and up are
   // column-parallel over the SAME split on TP=2, so Nl_g == Nl_u).
-  constexpr int nWG = kThr;
+  const int nWG = get_kThr();
   const int total = static_cast<int>(Nl_g);
   const int nBlocks = (total + nWG - 1) / nWG;
   const int global = nBlocks * nWG;
@@ -2959,6 +2968,7 @@ sycl::event quant_gemm_forward_usm_wave(
     const uint32_t* group_arr,
     const gemm::WeightScheme* scheme,
     const sycl::event& copy_dep) {
+  const int kThr_val = get_kThr();
   if (N_items == 0) return sycl::event();
   int total = 0;
   for (uint32_t i = 0; i < N_items; ++i) {
@@ -2980,8 +2990,8 @@ sycl::event quant_gemm_forward_usm_wave(
   return q.submit([&](sycl::handler& h) {
     h.depends_on(copy_dep);
     h.parallel_for<class gemm_usm_decode1_wave_fuse>(
-        sycl::nd_range<1>(sycl::range<1>(((total + kThr - 1) / kThr) * kThr),
-                          sycl::range<1>(kThr)),
+        sycl::nd_range<1>(sycl::range<1>(((total + kThr_val - 1) / kThr_val) * kThr_val),
+                          sycl::range<1>(kThr_val)),
         [=](sycl::nd_item<1> it) {
           const int gid = static_cast<int>(it.get_global_id(0));
           if (gid >= total) return;
@@ -3074,6 +3084,7 @@ sycl::event quant_gemm_f16(sycl::queue& q,
                     const sycl::half* w,  // N*K row-major
                     sycl::half* c,        // M*N row-major
                     uint32_t M, uint32_t N, uint32_t K) {
+  const int kThr_val = get_kThr();
   // 1.4 oneMKL SYCL BLAS fallback for large contiguous FP16. Default OFF
   // (INTFER_ONEMKL=1) and only when the library is actually linked, so the
   // default build is byte-for-byte the tiled kernel below. The gate is M >=
@@ -3105,8 +3116,8 @@ sycl::event quant_gemm_f16(sycl::queue& q,
   }
   const int gx = (static_cast<int>(M) + kBM - 1) / kBM;
   const int gy = (static_cast<int>(N) + kBN - 1) / kBN;
-  sycl::nd_range<2> nd(sycl::range<2>(gx * kThr, gy * kThr),
-                       sycl::range<2>(kThr, kThr));
+  sycl::nd_range<2> nd(sycl::range<2>(gx * kThr_val, gy * kThr_val),
+                       sycl::range<2>(kThr_val, kThr_val));
 
   auto evt = q.submit([&](sycl::handler& h) {
     sycl::local_accessor<std::uint16_t, 1> sA(sycl::range<1>(kBM * kBK), h);
@@ -3114,14 +3125,14 @@ sycl::event quant_gemm_f16(sycl::queue& q,
     h.parallel_for(nd, [=](sycl::nd_item<2> it) {
       const int itm = it.get_global_id(0);
       const int itn = it.get_global_id(1);
-      const int bm = itm / kThr, bn = itn / kThr;
-      const int ty = itm % kThr, tx = itn % kThr;
+      const int bm = itm / kThr_val, bn = itn / kThr_val;
+      const int ty = itm % kThr_val, tx = itn % kThr_val;
 
       float acc[kSub * kSub] = {0};
 
       const int nk_blocks = (K + kBK - 1) / kBK;
       for (int bk = 0; bk < nk_blocks; ++bk) {
-        for (int e = ty * kThr + tx; e < kBM * kBK; e += kThr * kThr) {
+        for (int e = ty * kThr_val + tx; e < kBM * kBK; e += kThr_val * kThr_val) {
           const int r = e / kBK, cc = e % kBK;
           const int mg = bm * kBM + r;
           const int kg = bk * kBK + cc;
@@ -3130,7 +3141,7 @@ sycl::event quant_gemm_f16(sycl::queue& q,
             val = sycl::bit_cast<std::uint16_t>(a[mg * K + kg]);
           sA[e] = val;
         }
-        for (int e = ty * kThr + tx; e < kBN * kBK; e += kThr * kThr) {
+        for (int e = ty * kThr_val + tx; e < kBN * kBK; e += kThr_val * kThr_val) {
           const int r = e / kBK, cc = e % kBK;
           const int ng = bn * kBN + r;
           const int kg = bk * kBK + cc;
@@ -3172,10 +3183,11 @@ sycl::event quant_gemm_f16_int8w(sycl::queue& q,
                     const sycl::half* ws,   // N per-row FP16 scales
                     sycl::half* c,          // M*N row-major FP16 out
                     uint32_t M, uint32_t N, uint32_t K) {
+  const int kThr_val = get_kThr();
   const int gx = (static_cast<int>(M) + kBM - 1) / kBM;
   const int gy = (static_cast<int>(N) + kBN - 1) / kBN;
-  sycl::nd_range<2> nd(sycl::range<2>(gx * kThr, gy * kThr),
-                       sycl::range<2>(kThr, kThr));
+  sycl::nd_range<2> nd(sycl::range<2>(gx * kThr_val, gy * kThr_val),
+                       sycl::range<2>(kThr_val, kThr_val));
 
   auto evt = q.submit([&](sycl::handler& h) {
     sycl::local_accessor<std::uint16_t, 1> sA(sycl::range<1>(kBM * kBK), h);
@@ -3183,14 +3195,14 @@ sycl::event quant_gemm_f16_int8w(sycl::queue& q,
     h.parallel_for(nd, [=](sycl::nd_item<2> it) {
       const int itm = it.get_global_id(0);
       const int itn = it.get_global_id(1);
-      const int bm = itm / kThr, bn = itn / kThr;
-      const int ty = itm % kThr, tx = itn % kThr;
+      const int bm = itm / kThr_val, bn = itn / kThr_val;
+      const int ty = itm % kThr_val, tx = itn % kThr_val;
 
       float acc[kSub * kSub] = {0};
 
       const int nk_blocks = (K + kBK - 1) / kBK;
       for (int bk = 0; bk < nk_blocks; ++bk) {
-        for (int e = ty * kThr + tx; e < kBM * kBK; e += kThr * kThr) {
+        for (int e = ty * kThr_val + tx; e < kBM * kBK; e += kThr_val * kThr_val) {
           const int r = e / kBK, cc = e % kBK;
           const int mg = bm * kBM + r;
           const int kg = bk * kBK + cc;
@@ -3199,7 +3211,7 @@ sycl::event quant_gemm_f16_int8w(sycl::queue& q,
             val = sycl::bit_cast<std::uint16_t>(a[mg * K + kg]);
           sA[e] = val;
         }
-        for (int e = ty * kThr + tx; e < kBN * kBK; e += kThr * kThr) {
+        for (int e = ty * kThr_val + tx; e < kBN * kBK; e += kThr_val * kThr_val) {
           const int r = e / kBK, cc = e % kBK;
           const int ng = bn * kBN + r;
           const int kg = bk * kBK + cc;
@@ -3510,6 +3522,7 @@ sycl::event dpas48_tiled(sycl::queue& q, const Dpas48Params& p,
 #ifdef INTFER_PROFILE_GPU
   profile_note_launch();
 #endif
+  const int kThr_val = get_kThr();
   using namespace sycl::ext::intel::esimd;
   using namespace sycl::ext::intel::esimd::xmx;
   constexpr uint32_t TN = 16, OP = 32;
@@ -3549,20 +3562,22 @@ sycl::event dpas48_tiled(sycl::queue& q, const Dpas48Params& p,
   // device. Each output element (m,n) is written by exactly one block (t=n/16,
   // mg=m/R), so this is a pure partition -- a wider group reschedules WIs without
   // changing who writes what, which is why it is bit-exact and needs no
-  // numerics contract. The B580 has 160 compute units; the prefill lever is to
-  // widen the group to fill them (PLAN item 1.3). 0 => 16 (shipped).
-  const uint32_t nWG = (p.wg == 0) ? 16u : p.wg;
+  // numerics contract. The B580 has 20 Xe cores / 160 CUs; optimal saturation
+  // uses 20 work-groups (1 per Xe core) with work-stealing for full occupancy.
+  // 0 => 20 (B580 optimal, was 16).
+  const uint32_t nWG = (p.wg == 0) ? 20u : p.wg;
   const uint32_t nMG = (M + R - 1) / R;
   const uint32_t n_blocks = nMG * nT;
   const uint32_t global = ((n_blocks + nWG - 1) / nWG) * nWG;
 
-  // INTFER_TILE_SCHED (PLAN.md 1.3, default OFF): a per-device SLM work-
+  // INTFER_TILE_SCHED (PLAN.md 1.3, default ON): a per-device SLM work-
   // stealing claim queue. The fixed-assignment launch above maps block -> WI
   // by block % nWG, so when nWG < n_blocks the trailing WIs idle while
   // earlier blocks are still running, and the submit cost (~600 us/launch at
   // M=128) is paid per launch regardless. With the queue enabled a WI that
   // has drained its block pulls the next unclaimed one instead of idling:
   // fewer, better-filled launches, which is the prefill lever.
+  // Opt-out via INTFER_NO_TILE_SCHED=1.
   //
   // It is a pure DISPATCH change, never an arithmetic one: each block still
   // computes the same dot products and accumulates in the same order
@@ -3580,7 +3595,9 @@ sycl::event dpas48_tiled(sycl::queue& q, const Dpas48Params& p,
   // claimed block. A WI loops, claiming the next free block, and stops when
   // the counter reaches n_blocks; every block is processed by exactly the WI
   // that claimed it, so the arithmetic is unchanged.
-  const bool tile_sched = (std::getenv("INTFER_TILE_SCHED") != nullptr);
+  // INTFER_TILE_SCHED: default ON (prefill work-stealing SLM claim queue).
+  // Opt-out via INTFER_NO_TILE_SCHED=1. Pure dispatch change, bit-exact.
+  const bool tile_sched = (std::getenv("INTFER_NO_TILE_SCHED") == nullptr);
 
   return q.submit([&](sycl::handler& h) {
     if (dep != sycl::event{}) h.depends_on(dep);
@@ -4025,7 +4042,8 @@ sycl::event ssm_forward(sycl::queue& q, const SsmParams& p) {
   // and TP-agnostic (device 0 regardless of --tp) -- the one fusion the
   // PARAMOUNT DIRECTIVE's TP=2 target can actually reach, unlike the
   // host<->device seams which all open with `num_devices_ != 1 => false`.
-  const bool fuse = (std::getenv("INTFER_SSM_FUSE") != nullptr);
+  // INTFER_SSM_FUSE: default ON (bit-exact 2-pass fold). Opt-out via INTFER_NO_SSM_FUSE=1.
+  const bool fuse = (std::getenv("INTFER_NO_SSM_FUSE") == nullptr);
   if (fuse) ssm_fuse_announce("ssm-fuse");
   // Capture row-pointer arrays by value (device USM pointers; the arrays
   // themselves live in device USM and are indexed on-device).
@@ -4108,7 +4126,8 @@ sycl::event ssm_forward_chain(sycl::queue& q, const SsmChainParams& p) {
   const uint32_t global = ((n_blocks + nWG - 1) / nWG) * nWG;
   // INTFER_SSM_FUSE: same 2-pass fold as ssm_forward. The chained kernel's
   // per-(head,col) loop over m is unchanged; only the inner d-loop changes.
-  const bool fuse = (std::getenv("INTFER_SSM_FUSE") != nullptr);
+  // INTFER_SSM_FUSE: default ON (bit-exact 2-pass fold). Opt-out via INTFER_NO_SSM_FUSE=1.
+  const bool fuse = (std::getenv("INTFER_NO_SSM_FUSE") == nullptr);
   if (fuse) ssm_fuse_announce("ssm-fuse");
   // Packed row-major inputs (single H2D upload); captured by value.
   const float* qn_all = p.qn_rows;

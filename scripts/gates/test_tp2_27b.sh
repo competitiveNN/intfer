@@ -2006,23 +2006,24 @@ PYS1Q
   # --- INTFER_TILE_SCHED certification (PLAN.md 1.3, prefill lever) ----------
   # The prefill tiled DPAS kernel can run its n_blocks tiles from a
   # per-device SLM work-stealing claim queue instead of the fixed
-  # block%WG assignment. It is a pure DISPATCH change (each tile computes
+  # block%WG assignment. Default ON via main.cpp setenv; opt-out via
+  # INTFER_NO_TILE_SCHED=1. It is a pure DISPATCH change (each tile computes
   # the same dot products in the same order), so the token stream is
   # bit-identical to the base run and a stream comparison is satisfiable by
   # a flag that never reached the kernel -- the nested-flag vacuity the wg,
   # gateup and E4 arms defeat with an announcement line. The subject is the
   # DISPATCH MODE, and the engine announces it once per process as
-  # [tile-sched] INTFER_TILE_SCHED=on|off n_blocks=... nWG=... (per-device SLM
+  # [tile-sched] INTFER_NO_TILE_SCHED=off|on n_blocks=... nWG=... (per-device SLM
   # work-stealing claim queue). The arm asserts the run hit the oracle AND
   # the announcement names the stealing queue, and the self-check exercises
-  # that predicate in both directions (a real "on" vs one rewritten to "off",
+  # that predicate in both directions (a real "off" vs one rewritten to "on",
   # which is the exact shape of "the flag did not reach the kernel").
   TS_OUT="$LOG.ts.out"; TS_ERR="$LOG.ts.err"
-  env INTFER_DPAS48=1 INTFER_TILE_SCHED=1 \
+  env INTFER_DPAS48=1 \
   "$BIN" -m "$MODEL" --gpu --tp 2 --ids \
   -p "$PROMPT" -n "$N" >"$TS_OUT" 2>"$TS_ERR"; TS_RC=$?
   if [ "$TS_RC" -ne 0 ]; then
-  echo "GATE FAIL: INTFER_DPAS48=1 INTFER_TILE_SCHED=1 run exited rc=$TS_RC" >&2
+  echo "GATE FAIL: INTFER_DPAS48=1 (INTFER_TILE_SCHED default ON) run exited rc=$TS_RC" >&2
   tail -20 "$TS_ERR" >&2
   PASS=0
   else
@@ -2037,7 +2038,7 @@ PYS1Q
     echo "TILE-SCHED layout: $TS_LINE"
   fi
   # The dispatch mode the operator asked for, as the announcement must print it.
-  TS_EXPECT_ANN="INTFER_TILE_SCHED=on"
+  TS_EXPECT_ANN="INTFER_NO_TILE_SCHED=off"
   grep -aq "$TS_EXPECT_ANN" <<<"$TS_LINE" \
     || { echo "GATE FAIL: the announcement does not name the work-stealing" >&2
          echo "         queue wanted '$TS_EXPECT_ANN', got '$TS_LINE'" >&2; PASS=0; }
@@ -2070,11 +2071,11 @@ PYS1Q
   # *** SELF-CHECK FOR THIS ARM. *** Same shape as the wg and E4 arms: the
   # dispatch-mode field is the ONLY thing standing between a run where the
   # flag was ignored (the fixed block%WG path ran, stream still matched) and
-  # a PASS. Built by rewriting the real announcement's mode to "off" -- the
-  # exact shape of "the flag did not reach the kernel". That fixture carries
-  # a real INTFER_TILE_SCHED= string, so the predicate can actually fire.
+  # a PASS. Built by rewriting the real announcement's mode to "on" -- the
+  # exact shape of "INTFER_NO_TILE_SCHED=1 was set and the flag was ignored". That fixture carries
+  # a real INTFER_NO_TILE_SCHED= string, so the predicate can actually fire.
   TSSB2="$(mktemp -d)"
-  TS_ANN_FULL="INTFER_TILE_SCHED=on"
+  TS_ANN_FULL="INTFER_NO_TILE_SCHED=off"
   # (a) healthy: the real run's own announcement must exist and name the
   # work-stealing queue.
   [ -n "$TS_LINE" ] || { echo "GATE FAIL: self-check (a) healthy fixture has no [tile-sched] line" >&2; PASS=0; }
@@ -2082,9 +2083,9 @@ PYS1Q
     || { echo "GATE FAIL: self-check (a) the announcement does not name the work-stealing queue" >&2; PASS=0; }
   # (b) refusal: a log where the flag was IGNORED (the fixed-assignment path
   # ran, stream still matched) must be refused. Built by rewriting the real
-  # announcement's mode to off.
+  # announcement's mode to "on" (INTFER_NO_TILE_SCHED=1 set).
   TS_NOT_ERR="$TSSB2/ts_not.err"
-  sed 's/INTFER_TILE_SCHED=on/INTFER_TILE_SCHED=off/' "$TS_ERR" >"$TS_NOT_ERR"
+  sed 's/INTFER_NO_TILE_SCHED=off/INTFER_NO_TILE_SCHED=on/' "$TS_ERR" >"$TS_NOT_ERR"
   if ! grep -aq "\[tile-sched\]" "$TS_NOT_ERR"; then
     echo "GATE FAIL: self-check (b) the fixture builder removed the announcement" >&2; PASS=0
   fi
@@ -2156,7 +2157,7 @@ PYS1Q
       echo "XMX-WAVE layout: $XMW_LINE"
     fi
     # The dispatch geometry the kernel must print: n_tiles >= 1
-    # and, with the scheduler off (INTFER_XMX_TILE_SCHED unset),
+    # and, with the scheduler off (INTFER_NO_XMX_TILE_SCHED=1),
     # one work-group per tile (nWG == n_tiles). The announcement
     # is printed by the FIRST wave item that dispatched XMX, so
     # the geometry is that item's -- the relationship, not the
@@ -2167,7 +2168,7 @@ PYS1Q
            echo "         wanted 'n_tiles=[1-9]', got '$XMW_SCHED_LINE'" >&2; PASS=0; }
     grep -aq "OFF" <<<"$XMW_SCHED_LINE" \
       || { echo "GATE FAIL: the XMX announcement does not name the" >&2
-           echo "         scheduler OFF (INTFER_XMX_TILE_SCHED unset)" >&2
+           echo "         scheduler OFF (INTFER_NO_XMX_TILE_SCHED=1)" >&2
            echo "         got '$XMW_SCHED_LINE'" >&2; PASS=0; }
     grep -aq "fixed-assignment" <<<"$XMW_SCHED_LINE" \
       || { echo "GATE FAIL: the XMX announcement does not name the" >&2

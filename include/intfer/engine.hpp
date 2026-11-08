@@ -267,6 +267,9 @@ class Engine {
   // Check if PP staging is configured.
   bool pp_staging_ready() const;
 
+  // Number of configured PP stages.
+  int pp_num_stages() const { return pp_num_stages_; }
+
   // --- Layer-wise VRAM streaming (27B on 12GB GPUs) -------------------------
   // The full-model shard cache (~23GB for 27B) exceeds B580 VRAM. Call
   // begin_layer(L) when the caller advances to layer L: it frees every built

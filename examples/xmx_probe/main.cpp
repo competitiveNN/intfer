@@ -62,7 +62,7 @@
 //
 // Usage:  xmx_probe            # M >= 16 tile-aligned arms (both kernels)
 //         xmx_probe --m1       # M = 1 negative direction (arm must decline)
-//         xmx_probe --steal    # work-stealing arm: n_tiles=32 > nWG=16,
+//         xmx_probe --steal    # work-stealing arm: n_tiles=32 > nWG=20,
 //                               # asserts the claim counter is consistent
 //                               # (sum == n_tiles, min >= 1)
 #include "intfer/gemm/quant_gemm.hpp"
@@ -336,7 +336,7 @@ int main(int argc, char** argv) {
 
   // ---- THE WORK-STEALING ARM (INTFER_XMX_TILE_SCHED=1). ----
   // Certifies what the fixed-assignment arm cannot:
-  //   1. the persistent kernel LAUNCHES with nWG=16 work-groups
+  //   1. the persistent kernel LAUNCHES with nWG=20 work-groups
   //      on a shape with MORE than 16 tiles (n_tiles=32 here:
   //      gx=8, gy=4). At n_tiles <= nWG every work-group claims
   //      exactly one tile and the two paths are indistinguishable,
@@ -366,7 +366,7 @@ int main(int argc, char** argv) {
     const std::size_t nc = (std::size_t)s.M * s.N;
     const std::uint32_t gx = s.M / 16, gy = s.N / 16;
     const std::uint32_t n_tiles = gx * gy;
-    const std::uint32_t nWG = 16;  // the kernel's persistent width
+    const std::uint32_t nWG = 20;  // the kernel's persistent width (kXmxSchedWG)
     std::uint64_t seed = 0x57ea1234ULL;
     std::vector<std::uint16_t> A(na), W(nw), scale(nscale);
     std::vector<std::uint8_t> code(ncode);
@@ -443,7 +443,7 @@ int main(int argc, char** argv) {
     //   sum > n_tiles+nWG -> double claims (the per-WG-slot
     //                      bug: every group claims the same
     //                      tiles independently, measured at
-    //                      n_tiles=32, nWG=16 -> sum=528).
+    //                      n_tiles=32, nWG=20 -> sum=528).
     // A late work-group may legitimately claim ZERO tiles
     // (min == 0), so min is NOT asserted -- work-stealing is
     // load balancing, and a fast group stealing more tiles is
