@@ -1,0 +1,21 @@
+Analyzed source: urakozz/intel-arc-inference-server
+Local clone: upstream_clones/intel-arc-inference-server
+Date reviewed: 2026-11-08
+
+### Summary of Engine Architecture
+Level Zero + OpenCL C engine built specifically for Intel Arc B70 / B580 hardware.
+Implements pipeline parallel (--parallel pp) with peer-to-peer handoff via system-scope atomic flags across devices (spec 16 §2 option b), decode attention v2 at depth, fused flash attention prefill, W4A16 int4 weights, MTP & DFlash drafters across split, and prefix caching to pinned host RAM.
+
+### Candidates for TODO.md (Directly helps 27B DashQ INT2 on 2x B580)
+1. **PP2 Peer Handoff via System-Scope Atomics (`upstream/src/kernels/pp_handoff.cl:1`)**
+   - *Upstream:* Uses peer writes and system-scope acquire/release loads (`memory_scope_all_svm_devices`) to hand off residual and norm sums between device 0 and device 1.
+   - *Intfer match:* `intfer/src/kernels/pp_handoff.cl` (already implemented or references this pattern).
+
+### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
+1. **W4A16 INT4 Quantization Kernels (`upstream/src/kernels/qwen4exp/`, `upstream/src/kernels/k2/`)**
+   - *Upstream:* Custom int4 weight quantization and dequantization kernels for Qwen 4-bit experiments.
+   - *Rejection reason:* 27B DashQ INT2 weight format is strictly required; alternate quant formats are out of scope for the primary path.
+
+### Disposition
+- Status: REVIEWED
+- Action: Documented in `docs/engines/analyzed/intel-arc-inference-server.txt`, appended to `TODO.md` and `TODO_EXTRA.md`, added to `survey_dispositions.txt`, removed from `SOURCES.txt`.

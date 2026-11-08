@@ -7,10 +7,8 @@
 # llamacpp
 
 # intel focused
-https://github.com/urakozz/intel-arc-inference-server
 
 # moe
-https://github.com/nicejunjie/Strata-rdna3
 https://github.com/musicurgy/delta-inference-engine
 
 # other

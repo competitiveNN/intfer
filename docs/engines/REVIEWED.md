@@ -48,3 +48,4 @@ the disposition index: one URL per line, with a note of what was taken.
 - https://github.com/gufo-org/gufo — analyzed/gufo.txt. Taken: informed-from-scratch INTFER_SPEC_ADAPT (1-D accept-EMA half); open items: prefix-cache divergence-point learning, speculative scratch reserve.
 - https://github.com/ashhart/TensorFold — analyzed/tensorfold.txt. Taken: none (unreachable clone).
 - https://github.com/Neroued/ninfer — project origin (port ninfer to local 2xB580). Taken: port baseline.
+- `urakozz/intel-arc-inference-server`: Level Zero + OpenCL C engine for Arc B70/B580. Transferred PP2 peer-to-peer handoff via system-scope atomics (`memory_scope_all_svm_devices`). W4A16 int4 kernels rejected due to DashQ INT2 requirement. Analyzed file: `docs/engines/analyzed/intel-arc-inference-server.txt`.

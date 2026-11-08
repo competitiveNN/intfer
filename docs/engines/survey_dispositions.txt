@@ -229,3 +229,9 @@ gufo near-miss INTFER_MLP_PARTIAL_DOWN / INTFER_LA_OUT_TP2 | intfer's own TP=2 s
 # Not applicable to dense 27B INT2. No transferable items.
 
 # llama_moe_cpu offload | external/github API: pulls/30966 | --moe-cache-cpu-share runs missed experts on CPU; moe-cache-tune.py tunes cache/share | none (MoE-only) | effort N/A | NOT REVIEWABLE AS CODE (merged PR; MoE-only)
+
+# ============================================================================
+# SURVEY -- urakozz/intel-arc-inference-server (github.com/urakozz/intel-arc-inference-server), 2026-11-08.
+# Cloned to upstream_clones/intel-arc-inference-server.
+# VERDICT: ACCEPTED FOR ARCHITECTURE (PP2 peer handoff via system-scope atomics), REJECTED FOR WEIGHTS (W4A16 int4 format).
+# Transferred: PP2 peer handoff pattern (`upstream/src/kernels/pp_handoff.cl` -> `intfer/src/kernels/pp_handoff.cl`).
