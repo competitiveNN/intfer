@@ -1,0 +1,15 @@
+Analyzed source: curvedinf/int8-vllm
+Local clone: upstream_clones/int8-vllm
+Date reviewed: 2026-11-08
+
+### Summary of Engine Architecture
+vLLM fork exploring 8-bit and 4-bit weight quantization and custom quantization kernels (`csrc/`).
+
+### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
+1. **vLLM Quantization Kernels (`upstream/csrc/quantization/`)**
+   - *Upstream:* Custom quantization kernels for int8/int4 weights in vLLM.
+   - *Rejection reason:* 27B DashQ INT2 weight format is strictly required; standard vLLM int8/int4 quantization layouts are incompatible.
+
+### Disposition
+- Status: REVIEWED
+- Action: Documented in `docs/engines/analyzed/int8-vllm.txt`, appended to `TODO_EXTRA.md`, added to `survey_dispositions.txt`, removed from `SOURCES.txt`.

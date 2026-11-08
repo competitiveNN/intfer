@@ -9,13 +9,8 @@
 # intel focused
 
 # moe
-https://github.com/musicurgy/delta-inference-engine
 
 # other
-https://github.com/curvedinf/int8-vllm # maybe do the same but for in4
-https://github.com/Code000-211/RadianceMemory
-https://github.com/Code000-211/RadianceSwap
-https://github.com/seuros/mdma
 
 # REVIEWED BUT NOT IMPLEMENTED (each declined/falsified with its reason in the history file):
 #   sgl FMHA/MLA Cutlass attention + MoE w4a16, vllm int4 Marlin WNA16, beellama

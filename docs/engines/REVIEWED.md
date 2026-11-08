@@ -49,3 +49,7 @@ the disposition index: one URL per line, with a note of what was taken.
 - https://github.com/ashhart/TensorFold — analyzed/tensorfold.txt. Taken: none (unreachable clone).
 - https://github.com/Neroued/ninfer — project origin (port ninfer to local 2xB580). Taken: port baseline.
 - `urakozz/intel-arc-inference-server`: Level Zero + OpenCL C engine for Arc B70/B580. Transferred PP2 peer-to-peer handoff via system-scope atomics (`memory_scope_all_svm_devices`). W4A16 int4 kernels rejected due to DashQ INT2 requirement. Analyzed file: `docs/engines/analyzed/intel-arc-inference-server.txt`.
+- `musicurgy/delta-inference-engine`: SYCL/Metal cross-platform engine. SYCL reduction patterns reviewed; rejected due to L0/OpenCL C direct control preference. Analyzed file: `docs/engines/analyzed/delta-inference-engine.txt`.
+- `curvedinf/int8-vllm`: vLLM fork with int8/int4 quantization. Rejected for weight format incompatibility. Analyzed file: `docs/engines/analyzed/int8-vllm.txt`.
+- `Code000-211/RadianceMemory` & `RadianceSwap`: GPU memory paging systems. Rejected due to paging overhead vs fitting in VRAM. Analyzed files: `docs/engines/analyzed/RadianceMemory.txt`, `docs/engines/analyzed/RadianceSwap.txt`.
+- `seuros/mdma`: Rust-based inference engine. Rejected due to Rust FFI overhead. Analyzed file: `docs/engines/analyzed/mdma.txt`.

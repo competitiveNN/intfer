@@ -235,3 +235,23 @@ gufo near-miss INTFER_MLP_PARTIAL_DOWN / INTFER_LA_OUT_TP2 | intfer's own TP=2 s
 # Cloned to upstream_clones/intel-arc-inference-server.
 # VERDICT: ACCEPTED FOR ARCHITECTURE (PP2 peer handoff via system-scope atomics), REJECTED FOR WEIGHTS (W4A16 int4 format).
 # Transferred: PP2 peer handoff pattern (`upstream/src/kernels/pp_handoff.cl` -> `intfer/src/kernels/pp_handoff.cl`).
+
+# ============================================================================
+# SURVEY -- musicurgy/delta-inference-engine (github.com/musicurgy/delta-inference-engine), 2026-11-08.
+# Cloned to upstream_clones/delta-inference-engine.
+# VERDICT: NOT REVIEWABLE FOR 27B INT2 PATH (SYCL/Metal multi-backend not applicable to B580 L0/OpenCL C).
+
+# ============================================================================
+# SURVEY -- curvedinf/int8-vllm (github.com/curvedinf/int8-vllm), 2026-11-08.
+# Cloned to upstream_clones/int8-vllm.
+# VERDICT: REJECTED FOR WEIGHTS (vLLM int8/int4 quantization layouts incompatible with DashQ INT2).
+
+# ============================================================================
+# SURVEY -- Code000-211/RadianceMemory & RadianceSwap (github.com/Code000-211/RadianceMemory, github.com/Code000-211/RadianceSwap), 2026-11-08.
+# Cloned to upstream_clones/RadianceMemory, upstream_clones/RadianceSwap.
+# VERDICT: REJECTED FOR PERFORMANCE (GPU memory paging/swap adds overhead; 27B DashQ INT2 fits in 2x B580 VRAM).
+
+# ============================================================================
+# SURVEY -- seuros/mdma (github.com/seuros/mdma), 2026-11-08.
+# Cloned to upstream_clones/mdma.
+# VERDICT: REJECTED FOR ARCHITECTURE (Rust-based FFI overhead; intfer uses C++/OpenCL C for direct hardware control).

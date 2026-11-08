@@ -1,0 +1,15 @@
+Analyzed source: seuros/mdma
+Local clone: upstream_clones/mdma
+Date reviewed: 2026-11-08
+
+### Summary of Engine Architecture
+Rust-based inference engine with custom memory layout and model loading.
+
+### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
+1. **Rust Memory Layout (`upstream/src/`)**
+   - *Upstream:* Rust-based memory management and model loading.
+   - *Rejection reason:* intfer uses C++/OpenCL C for direct hardware control; Rust FFI would add unnecessary overhead and complexity.
+
+### Disposition
+- Status: REVIEWED
+- Action: Documented in `docs/engines/analyzed/mdma.txt`, appended to `TODO_EXTRA.md`, added to `survey_dispositions.txt`, removed from `SOURCES.txt`.

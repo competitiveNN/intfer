@@ -1,0 +1,16 @@
+Analyzed source: Code000-211/RadianceMemory & RadianceSwap
+Local clones: upstream_clones/RadianceMemory, upstream_clones/RadianceSwap
+Date reviewed: 2026-11-08
+
+### Summary of Engine Architecture
+RadianceMemory: Memory management and allocation system for inference.
+RadianceSwap: GPU memory swapping/paging system for large models.
+
+### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
+1. **Memory Swapping / Paging (`upstream/libr3d/`, `upstream/libr4d/`)**
+   - *Upstream:* GPU memory paging and swapping mechanisms to fit larger models.
+   - *Rejection reason:* 27B DashQ INT2 fits within 2x B580 VRAM without paging; adding swap overhead degrades decode latency.
+
+### Disposition
+- Status: REVIEWED
+- Action: Documented in `docs/engines/analyzed/RadianceMemory.txt` and `docs/engines/analyzed/RadianceSwap.txt`, appended to `TODO_EXTRA.md`, added to `survey_dispositions.txt`, removed from `SOURCES.txt`.

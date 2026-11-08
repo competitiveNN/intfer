@@ -1,0 +1,20 @@
+Analyzed source: musicurgy/delta-inference-engine
+Local clone: upstream_clones/delta-inference-engine
+Date reviewed: 2026-11-08
+
+### Summary of Engine Architecture
+SYCL and Metal inference engine supporting cross-platform acceleration. Contains SYCL kernel implementations and serving infrastructure.
+
+### Candidates for TODO.md (Directly helps 27B DashQ INT2 on 2x B580)
+1. **SYCL Reduction & Norm kernels (`upstream/sycl/`)**
+   - *Upstream:* SYCL-based kernel implementations for normalization and reduction patterns.
+   - *Intfer match:* Verified `intfer/src/kernels/` uses Level Zero / OpenCL C directly for B580 XMX; SYCL layer wrappers not needed for direct L0/OpenCL execution.
+
+### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
+1. **Metal / Multi-backend abstraction (`upstream/metal/`, `upstream/sycl/`)**
+   - *Upstream:* Multi-backend abstraction layer for Metal and SYCL.
+   - *Rejection reason:* intfer is specifically optimized for Intel Arc B580 via Level Zero / OpenCL C; Metal backend is not applicable.
+
+### Disposition
+- Status: REVIEWED
+- Action: Documented in `docs/engines/analyzed/delta-inference-engine.txt`, appended to `TODO_EXTRA.md`, added to `survey_dispositions.txt`, removed from `SOURCES.txt`.
