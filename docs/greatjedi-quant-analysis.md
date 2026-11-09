@@ -10,7 +10,11 @@
 ## 1. Model availability
 - The Greatjedi model `Greatjedi/Qwen3.8-27B-Intel-Arc-Tuned-GGUF` is **available on HuggingFace** but not downloaded locally.
 - HuggingFace source: `https://huggingface.co/Greatjedi/Qwen3.8-27B-Intel-Arc-Tuned-GGUF`
+- README verified: https://huggingface.co/Greatjedi/Qwen3.8-27B-Intel-Arc-Tuned-GGUF/raw/main/README.md
 - Download required (~14-16 GB GGUF files) before quant comparison can run.
+- Seven variants available: Ridge Q4_K (15.29 GiB), GSQ-RCO-IQ3_S-MTP Q4_K (14.31 GiB), GSQ-RCO Q4_K (13.72 GiB), GSQ-RCO-MTP 3.7BPW (11.88 GiB), GSQ-RCO-MTP 3.2BPW (10.45 GiB), Swift-1.5 MTP Q4_K (14.30 GiB), Qwen3.8-27B-pi MTP Q4_K (15.11 GiB).
+- All variants use 0 IQ tensors (fully transquantized to linear Q4_K/Q3_K/Q2_K for Intel Arc XMX DPAS).
+- Benchmarks measured on Intel Arc Pro B60 24GB: Ridge Q4_K achieves 41.28 tok/s decode with embedded MTP at 93.4% acceptance; GSQ-RCO-IQ3_S-MTP Q4_K achieves 41.88 tok/s at 92.9% acceptance.
 - **Guidance:** To inspect the actual quantization parameters, download the model from HuggingFace and inspect its `metadata.gguf` header and weight files. The metadata contains `quant_type`, `codebook_type`, and block size fields.
 
 ## 2. Greatjedi quantization scheme (as described in repo)
