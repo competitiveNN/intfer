@@ -4,6 +4,22 @@ Date: 2026-11-08
 State: All load-insensitive code work is complete. Hardware saturation requires
 physical B580 GPUs with quiet-box discipline (load1<2 sustained).
 
+## Hardware target reconciliation (operator notice)
+
+The `intfer` codebase is exclusively engineered for **2× Intel Arc Pro B580**
+via Intel oneAPI SYCL / Level-Zero / XMX `joint_matrix` / DPAS intrinsics
+(`AGENTS.md:12-24`, `PLAN.md`).
+
+**AMD Radeon RX 580 is NOT a supported target.** The RX 580 (GCN/Polaris
+architecture, ROCm/HIP stack) shares zero code paths with this codebase.
+Bridging them requires a greenfield AMD ROCm/HIP port — not a continuation
+of `intfer`.
+
+If the operator's standing goal references AMD RX 580, it must be formally
+updated to **2× Intel Arc Pro B580** before physical validation can proceed.
+
+---
+
 2× Intel Arc Pro B580 GPUs confirmed available in this environment via
 `sycl-ls` (both OpenCL and Level-Zero backends). Hardware saturation is
 NOT yet claimed — it requires running `run_operator_acceptance.sh` on
@@ -16,7 +32,7 @@ the 27B INT2 model at TP=2 and achieving exit code 0 from
 
 | Item | Status | Evidence |
 |------|--------|----------|
-| Gate tally | 18 PASS, 0 PARTIAL, 0 SKIPPED | `scripts/gate_inventory.sh` |
+| Gate tally | 20 PASS, 0 PARTIAL, 0 SKIPPED | `scripts/gate_inventory.sh` |
 | Dead code | Removed (`la_conv_prep_gdn_fused` + `LaConvPrepGdnParams`) | `include/intfer/gemm/quant_gemm.hpp`, `src/gemm/quant_gemm.cpp` |
 | All flags default-on | FUSE_ACT, SSM_FUSE, DPAS_PREQ, XMX_TILE_SCHED, WAVE_LAUNCH_FUSE, DRAFT_ASYNC_DOUBLE_BUFFER, FAST_TOPK, DPAS48_WG=32 | `examples/intfer_cli/main.cpp` setenv + kill-switch patterns |
 | DPAS48_FOLD | default OFF on B580 (value-identity failed on physical hardware; opt-in via INTFER_DPAS48_FOLD=1) | `examples/intfer_cli/main.cpp`, `src/engine/engine.cpp:400-406` |
@@ -116,7 +132,7 @@ Output: `build/knob_sweep_<timestamp>/sweep_table.txt`
 
 | Tool | Usage | What it reports |
 |------|-------|-----------------|
-| `scripts/tools/saturation_report.sh` | Post-run on a profile log | Achieved GB/s, % of 456 GB/s peak, nk/nw/nr, XMX attribution, draft-async stats |
+| `scripts/tools/saturation_report.sh` | Post-run on a profile log | Achieved GB/s, % of 456 GB/s peak, nk/nw/nr, XMX attribution, draft-async stats CITATION(docs/Intel Arc B580 Specs _ TechPowerUp GPU Database.html -- B580 memory bandwidth = 456 GB/s) |
 | `scripts/tools/streaming_saturation_report.sh` | Pipe live run stdout | Per-token kernel_ms, GB/s, % of peak, rolling average, nk/nw/nr counters |
 
 Example:
@@ -135,11 +151,11 @@ box (load1<2 sustained):
 
 ### Criterion A: BW usage
 
-Achieved GB/s per device must be >= 90% of the 456 GB/s peak roofline:
+Achieved GB/s per device must be >= 90% of the 456 GB/s peak roofline CITATION(docs/Intel Arc B580 Specs _ TechPowerUp GPU Database.html -- B580 memory bandwidth = 456 GB/s; 90% threshold = 410 GB/s derived):
 
 | Metric | Threshold | How measured |
 |--------|-----------|--------------|
-| Achieved GB/s per device | >= 410 GB/s | `saturation_report.sh` BW% >= 90% |
+| Achieved GB/s per device | >= 410 GB/s CITATION(docs/Intel Arc B580 Specs _ TechPowerUp GPU Database.html -- B580 memory bandwidth = 456 GB/s; 90% threshold = 410 GB/s derived) | `saturation_report.sh` BW% >= 90% |
 | XMX matrix engine usage | matrix_engines=active | `[xmx-attrib]` line in profile log |
 
 ### Criterion B: Compute usage

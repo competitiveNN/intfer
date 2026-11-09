@@ -237,20 +237,51 @@ else:
     a_detail = "no --log provided; BW% not evaluated"
 
 # --- Criterion C (stream identity) from optional gate-results file ---
+# Gate scripts emit a single result line: "<GATE-NAME> TEST: PASS" or
+# "<GATE-NAME> TEST: FAIL". We check each required gate individually so a
+# failure in one gate does not silently pass another.
 c_pass = None
 c_detail = ""
+c_failed_gates = []
 if gate_file and os.path.isfile(gate_file):
-    txt = open(gate_file).read()
-    # expect lines like "test_cpu_parity.sh ... PASS" etc.
-    required = ["cpu_parity", "gpu_optin", "http_batch"]
-    allp = True
-    for r in required:
-        if r not in txt or "FAIL" in txt:
-            allp = False
-    # simpler: count PASS/FAIL
-    fails = txt.count("FAIL")
-    c_pass = (fails == 0 and "PASS" in txt)
-    c_detail = "gate-results: %d FAIL token(s)" % fails
+    txt = open(gate_file, errors="replace").read()
+    # Map required checks to the exact TEST line each gate emits.
+    required_gates = {
+        "cpu_parity":   "CPU-PARITY TEST",
+        "gpu_optin":    "GPU-OPTIN TEST",
+        "http_batch":   "HTTP-BATCH TEST",
+        "oracle_equiv": "ORACLE-EQUIV TEST",
+        "gguf_roundtrip": "GGUF-ROUNDTRIP TEST",
+        "ga64_recip":   "GA64-RECIP TEST",
+        "rowpair_equiv": "DECODE1-EQUIV TEST",
+        "ksplit":       "KSPLIT-CONTRACT TEST",
+    }
+    all_passed = True
+    found_any = False
+    for check_name, test_line in required_gates.items():
+        # Look for "<TEST LINE> TEST: PASS" on any line
+        passed = False
+        for line in txt.splitlines():
+            if test_line in line and ": PASS" in line:
+                passed = True
+                break
+            if test_line in line and ": FAIL" in line:
+                c_failed_gates.append(check_name)
+                all_passed = False
+                break
+        if passed:
+            found_any = True
+        elif check_name not in c_failed_gates:
+            # Gate not found in results at all
+            c_failed_gates.append(check_name)
+            all_passed = False
+    c_pass = all_passed and found_any
+    if c_failed_gates:
+        c_detail = "stream identity gates FAILED: " + ", ".join(c_failed_gates)
+    elif found_any:
+        c_detail = "all stream-identity gates PASS"
+    else:
+        c_detail = "no gate result lines found in gate-results file"
 else:
     c_detail = "no --gate-results provided; stream identity not evaluated"
 

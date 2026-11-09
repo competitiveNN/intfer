@@ -37,7 +37,7 @@ if [[ "$MODE" != "755" ]]; then
   echo "FAIL: roofline mode not restored (got $MODE, want 755)" >&2
   exit 1
 fi
-STAMP="$ROOT/build/roofline_matrix/last_pass.stamp"
+STAMP="${INTFER_BUILD_DIR:-$ROOT/build}/roofline_matrix/last_pass.stamp"
 mkdir -p "$(dirname "$STAMP")"
 gate_snap_attest "$STAMP.attestation" >/dev/null 2>&1 || true
 {

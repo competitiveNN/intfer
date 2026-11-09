@@ -4656,4 +4656,106 @@ sycl::event lm_head_argmax_tile(sycl::queue& q, const LmArgmaxTileParams& p,
   });
 }
 
+// ---------------------------------------------------------------------------
+// rotkv: Hadamard rotation for int8 KV cache.
+// Applies per-row FWHT rotation (kind=1) or copy (kind=0), then per-row
+// int8 quantization with FP16 scale. Follows the same host-order FWHT
+// pattern as fwht_rot_to_half for bit-identical results.
+// ---------------------------------------------------------------------------
+sycl::event rotkv_fwht_to_int8(sycl::queue& q, const RotKvParams& p,
+                               const sycl::event& dep) {
+#ifdef INTFER_PROFILE_GPU
+  profile_note_launch();
+#endif
+  const float* k_in = p.k_in;
+  const float* v_in = p.v_in;
+  std::int8_t* k_out = p.k_out;
+  std::int8_t* v_out = p.v_out;
+  float* k_scale = p.k_scale;
+  float* v_scale = p.v_scale;
+  const uint8_t* kind = p.kind;
+  const std::uint32_t n_rows = p.n_rows;
+  const std::uint32_t head_dim = p.head_dim;
+  const std::uint32_t rot_p = p.rot_p;
+  const float inv = p.rot_inv_sqrt;
+  if (!k_in || !v_in || !k_out || !v_out || !k_scale || !v_scale ||
+      !kind || n_rows == 0 || head_dim == 0 || rot_p == 0 || rot_p > head_dim)
+    return sycl::event{};
+  return q.submit([&](sycl::handler& h) {
+    h.depends_on(dep);
+    h.parallel_for<class rotkv_fwht_kernel>(
+        sycl::range<1>(n_rows), [=](sycl::item<1> it) {
+          const std::uint32_t r = (std::uint32_t)it.get_id(0);
+          const uint8_t k = kind[r];
+          const float* k_row = k_in + (std::size_t)r * head_dim;
+          const float* v_row = v_in + (std::size_t)r * head_dim;
+          std::int8_t* k_out_row = k_out + (std::size_t)r * head_dim;
+          std::int8_t* v_out_row = v_out + (std::size_t)r * head_dim;
+
+          float tmp[128];
+          if (head_dim > 128) return;
+
+          // ---- K row ----
+          if (k == 1) {
+            for (std::uint32_t i = 0; i < head_dim; ++i) tmp[i] = k_row[i];
+            for (std::uint32_t len = 2; len <= rot_p; len <<= 1) {
+              const std::uint32_t half = len >> 1;
+              for (std::uint32_t i = 0; i < rot_p; i += len)
+                for (std::uint32_t j = 0; j < half; ++j) {
+                  const float u = tmp[i + j], v = tmp[i + j + half];
+                  tmp[i + j] = u + v;
+                  tmp[i + j + half] = u - v;
+                }
+            }
+            for (std::uint32_t i = 0; i < rot_p; ++i)
+              tmp[i] *= inv;
+          } else {
+            for (std::uint32_t i = 0; i < head_dim; ++i) tmp[i] = k_row[i];
+          }
+          float kmax = 0.0f;
+          for (std::uint32_t i = 0; i < head_dim; ++i) {
+            const float a = std::fabs(tmp[i]);
+            if (a > kmax) kmax = a;
+          }
+          const float ksc = (kmax > 0.0f) ? (kmax / 127.0f) : 1.0f;
+          k_scale[r] = ksc;
+          for (std::uint32_t i = 0; i < head_dim; ++i) {
+            const float q = tmp[i] / ksc;
+            k_out_row[i] = static_cast<std::int8_t>(
+                (q >= 0.0f) ? (q + 0.5f) : (q - 0.5f));
+          }
+
+          // ---- V row ----
+          if (k == 1) {
+            for (std::uint32_t i = 0; i < head_dim; ++i) tmp[i] = v_row[i];
+            for (std::uint32_t len = 2; len <= rot_p; len <<= 1) {
+              const std::uint32_t half = len >> 1;
+              for (std::uint32_t i = 0; i < rot_p; i += len)
+                for (std::uint32_t j = 0; j < half; ++j) {
+                  const float u = tmp[i + j], v = tmp[i + j + half];
+                  tmp[i + j] = u + v;
+                  tmp[i + j + half] = u - v;
+                }
+            }
+            for (std::uint32_t i = 0; i < rot_p; ++i)
+              tmp[i] *= inv;
+          } else {
+            for (std::uint32_t i = 0; i < head_dim; ++i) tmp[i] = v_row[i];
+          }
+          float vmax = 0.0f;
+          for (std::uint32_t i = 0; i < head_dim; ++i) {
+            const float a = std::fabs(tmp[i]);
+            if (a > vmax) vmax = a;
+          }
+          const float vsc = (vmax > 0.0f) ? (vmax / 127.0f) : 1.0f;
+          v_scale[r] = vsc;
+          for (std::uint32_t i = 0; i < head_dim; ++i) {
+            const float q = tmp[i] / vsc;
+            v_out_row[i] = static_cast<std::int8_t>(
+                (q >= 0.0f) ? (q + 0.5f) : (q - 0.5f));
+          }
+        });
+  });
+}
+
 }  // namespace intfer::gemm

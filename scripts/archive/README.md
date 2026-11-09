@@ -48,6 +48,15 @@ retired here is scripts whose *subject* is gone, and each row says which.
 | `l0_enum_trace.sh` | which of the driver's 5 silent skips fires, one window | `gpu_recover.sh diag` |
 | `stream_ids.sh` | hand-run token-id diff | `scripts/test_cpu_parity.sh`, `test_tp2_27b.sh` |
 | `measure_load_attribution.sh` | "how much of `load1` during a bench arm is the benchmark itself" — the diagnostic for a *question that is gone*. The **wall-time benchmark queue is closed** (AGENTS.md, PARAMOUNT DIRECTIVE): every optimization is now decided on the load-insensitive counters (`nk`/`nw`/`nr` + the host buckets), so the quiet-box premise this script existed to interrogate no longer governs any decision. Retired 2026-10-15 by `check_scripts_live.sh`, which found it with zero code references. | counters (`nk`/`nw`/`nr`); no successor needed |
+| `check_attention_wrapper.sh` | telemetry attention checker wrapper — no live source references it | none; parent checker invoked directly |
+| `check_benchmark_harness_wrapper.sh` | telemetry benchmark harness checker wrapper — no live source references it | none; parent checker invoked directly |
+| `check_dashboard_generator_wrapper.sh` | telemetry dashboard generator checker wrapper — no live source references it | none; parent checker invoked directly |
+| `check_memory_pinning_wrapper.sh` | telemetry memory pinning checker wrapper — no live source references it | none; parent checker invoked directly |
+| `check_rotkv_wrapper.sh` | telemetry rotkv checker wrapper — no live source references it | none; parent checker invoked directly |
+| `check_telemetry_enhancements_wrapper.sh` | telemetry enhancements checker wrapper — no live source references it | none; parent checker invoked directly |
+| `gen_table.py` | knob sweep table generator (Python) — no live source references it | none; superseded by gate infrastructure |
+| `gen_table.sh` | knob sweep table generator (shell) — no live source references it | none; superseded by gate infrastructure |
+| `layer_sweep_bench.sh` | per-layer sweep benchmark — no live source references it | none; superseded by gate infrastructure |
 
 ## The three findings worth keeping, which lived only in these headers
 

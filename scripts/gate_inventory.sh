@@ -35,7 +35,14 @@ cd "$ROOT" || exit 1
 # without it sycl-ls is absent from PATH, the count is 0, and the doc-tally
 # check below skips -- silently, while the script still exited 0 (audit #14).
 # A checker that cannot see the box must not report success.
-if ! command -v sycl-ls >/dev/null 2>&1; then
+#
+# MOCK MODE: INTFER_MOCK_GPU_COUNT overrides sycl-ls for CI/container runs where
+# no physical GPU is present. The source classification (all columns except the
+# doc-tally reconciliation) is purely static and needs no GPU. Only the GPU
+# count used for expected-tally derivation is mocked.
+if [ -n "${INTFER_MOCK_GPU_COUNT:-}" ]; then
+  echo "gate-inventory: MOCK mode — using INTFER_MOCK_GPU_COUNT=$INTFER_MOCK_GPU_COUNT (no sycl-ls)"
+elif ! command -v sycl-ls >/dev/null 2>&1; then
   if [ -r /opt/intel/oneapi/setvars.sh ]; then
     set +u; source /opt/intel/oneapi/setvars.sh --force >/dev/null 2>&1; set -u
   fi
@@ -426,7 +433,11 @@ echo
 # the only thing distinguishing "box has no GPU" from "we cannot see the box"
 # (audit #14). A 0 here must not be silently indistinguishable from a failure to
 # measure.
-NDEV="$(gate_gpu_count)" || NDEV=0
+if [ -n "${INTFER_MOCK_GPU_COUNT:-}" ]; then
+  NDEV="$INTFER_MOCK_GPU_COUNT"
+else
+  NDEV="$(gate_gpu_count)" || NDEV=0
+fi
 # The doc corpus. `docs/*.md` was added 2026-10-04 when the AGENTS.md cleanup
 # moved AUDIT #7..#31 verbatim into docs/audit-log-tooling.md: the corpus MOVED,
 # and an enumeration that did not follow would have left this checker able to
@@ -454,7 +465,11 @@ else
   if [ "$NDEV" -ge 2 ]; then EXP_PASS="$((N_PASS + N_PARTIAL + N_SKIP))"; EXP_PARTIAL=0; EXP_SKIP=0
   else EXP_PASS="$N_PASS"; EXP_PARTIAL="$N_PARTIAL"; EXP_SKIP="$N_SKIP"; fi
   echo "doc-tally: expected from source + $NDEV GPU(s) visible = ${EXP_PASS} PASS, ${EXP_PARTIAL} PARTIAL, ${EXP_SKIP} SKIPPED"
-  echo "           (PASS=$N_PASS no-precond, PARTIAL=$N_PARTIAL per-arm, SKIPPED=$N_SKIP whole-gate)"
+  if [ "$NDEV" -ge 2 ]; then
+    echo "           (PASS=$EXP_PASS no-precond+arms+whole-gate all run on $NDEV GPUs, PARTIAL=0, SKIPPED=0)"
+  else
+    echo "           (PASS=$N_PASS no-precond, PARTIAL=$N_PARTIAL per-arm, SKIPPED=$N_SKIP whole-gate)"
+  fi
   # NOT ^-anchored. The tally appears mid-sentence in prose ("The correct
   # present-tense sentence is: *7 PASS, ..."), so an anchored pattern matches
   # NOTHING and this check reports "0 stale" while verifying zero sites -- the

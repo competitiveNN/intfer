@@ -1,0 +1,7 @@
+# Edge telemetry fixture: dual B580 GPUs via OpenCL only
+[opencl:gpu:0] Intel(R) Arc(TM) Pro B580
+  EU count: 160
+  Memory: 16384 MB
+[opencl:gpu:1] Intel(R) Arc(TM) Pro B580
+  EU count: 160
+  Memory: 16384 MB

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-LOGDIR="/var/home/fra/dev/intfer/build/knob_sweep_20261102T100556Z"
+LOGDIR="${INTFER_BUILD_DIR:-$ROOT/build}/knob_sweep_20261102T100556Z"
 OUTFILE="$LOGDIR/sweep_table.txt"
 
 # Collect all unique combo labels from log files
@@ -49,7 +49,7 @@ get_mex() {
 }
 
 {
-echo "knob_sweep: model=/var/home/fra/data/models/intfer/Qwen3.8-27B-int2-v2.intifer rounds=3 build=/var/home/fra/dev/intfer/build"
+echo "knob_sweep: model=/var/home/fra/data/models/intfer/Qwen3.8-27B-int2-v2.intifer rounds=3 build=${INTFER_BUILD_DIR:-$ROOT/build}"
 echo "knobs: INTFER_WAVE_LAUNCH_FUSE:-,1|INTFER_DECODE1_WG:-,16|INTFER_XMX_WG:-,16|INTFER_LA_CONV_PREP_WG:-,64"
 echo "baseline: "
 echo

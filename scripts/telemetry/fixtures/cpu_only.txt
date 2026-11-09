@@ -1,0 +1,3 @@
+# Edge telemetry fixture: CPU only (no accelerator at all)
+[opencl:cpu:0] Intel(R) Xeon(R) Platinum 8480+
+[level_zero:cpu:0] Intel(R) Xeon(R) Platinum 8480+

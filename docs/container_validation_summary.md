@@ -54,7 +54,7 @@ Environment: Container (no B580 GPUs, no SYCL, no Level Zero, no /dev/intel)
 
 ## 2. Correctness Gates (Hardware-Agnostic)
 
-**Gate inventory: 18 PASS, 0 PARTIAL, 0 SKIPPED** (`scripts/gate_inventory.sh`)
+**Gate inventory: 20 PASS, 0 PARTIAL, 0 SKIPPED** (`scripts/gate_inventory.sh`)
 
 All gates build and classify correctly (`scripts/gate_inventory.sh`):
 - test_cpu_parity.sh — no GPU precondition

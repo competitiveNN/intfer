@@ -1,0 +1,20 @@
+{
+  "timestamp": "2026-11-09T03:10:02Z",
+  "device_count": 2,
+  "devices": [
+    {
+      "device_index": 0,
+      "name": "Intel Arc Pro B580 [0]",
+      "thermal_c": 58.5,
+      "power_w": 118.2,
+      "status": "active"
+    },
+    {
+      "device_index": 1,
+      "name": "Intel Arc Pro B580 [1]",
+      "thermal_c": 61.0,
+      "power_w": 124.5,
+      "status": "active"
+    }
+  ]
+}

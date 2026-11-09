@@ -4,6 +4,20 @@ Target: Qwen 3.8 27B INT2 at TP=2 on 2× Intel Arc Pro B580
 State: Software complete, hardware validation pending
 Date: 2026-11-08
 
+## Hardware target reconciliation (operator notice)
+
+The `intfer` codebase is exclusively engineered for **2× Intel Arc Pro B580**
+via Intel oneAPI SYCL / Level-Zero / XMX `joint_matrix` / DPAS intrinsics
+(`AGENTS.md:12-24`, `PLAN.md`).
+
+**AMD Radeon RX 580 is NOT a supported target.** The RX 580 (GCN/Polaris
+architecture, ROCm/HIP stack) shares zero code paths with this codebase.
+Bridging them requires a greenfield AMD ROCm/HIP port — not a continuation
+of `intfer`.
+
+If the operator's standing goal references AMD RX 580, it must be formally
+updated to **2× Intel Arc Pro B580** before physical validation can proceed.
+
 ---
 
 ## Pre-Flight Checklist
@@ -15,6 +29,22 @@ Complete all items before running the acceptance pipeline.
 - [ ] **Build**: `cmake .. -DCMAKE_BUILD_TYPE=Release -DINTFER_ENABLE_NPU=ON && make`
 - [ ] **Model**: `/var/home/fra/data/models/intfer/Qwen3.8-27B-int2.intifer` present
 - [ ] **Environment**: `source /opt/intel/oneapi/setvars.sh --force`
+- [ ] **Pre-flight memory bounds**: `bash scripts/tools/check_memory_bounds.sh`
+- [ ] **Diagnostic telemetry baseline**: `bash scripts/telemetry/parse_diagnostic_telemetry.sh`
+
+---
+
+## Step 0: Pre-Flight Memory & Telemetry Validation
+
+Run hardware constraint verification and baseline telemetry capture before any build or benchmark:
+
+```bash
+bash scripts/tools/check_memory_bounds.sh
+bash scripts/telemetry/parse_diagnostic_telemetry.sh
+```
+
+- `check_memory_bounds.sh` validates host RAM >= 32 GB, >= 2 GPUs via sycl-ls, and quiet-box load1 < 2.
+- `parse_diagnostic_telemetry.sh` captures baseline SYCL/backend hardware identifiers from sycl-ls.
 
 ---
 
@@ -79,7 +109,7 @@ bash scripts/gates/test_gguf_roundtrip.sh   # PASS required
 bash scripts/gates/test_ga64_recip.sh       # PASS required
 bash scripts/gates/test_rowpair_equiv.sh    # PASS required
 bash scripts/gates/test_ksplit_contract.sh  # PASS required
-bash scripts/gate_inventory.sh              # 18 PASS, 0 PARTIAL, 0 SKIPPED
+bash scripts/gate_inventory.sh              # 20 PASS, 0 PARTIAL, 0 SKIPPED
 ```
 
 ---
@@ -113,11 +143,39 @@ Exit codes:
 
 ---
 
+## Step 8: Multi-Device Pipeline Parallel Telemetry
+
+For pipeline parallel (PP) deployments across multiple GPUs, collect and aggregate per-stage telemetry:
+
+```bash
+# Collect per-stage telemetry (2 stages = 2 GPUs for TP=2 PP=2)
+bash scripts/telemetry/collect_pp_telemetry.sh /path/to/pp_telemetry_output 2
+
+# Aggregate per-stage metrics into unified JSON
+bash scripts/telemetry/aggregate_pp_telemetry.sh /path/to/pp_telemetry_output
+
+# Generate hardware saturation audit summary report
+python3 scripts/telemetry/audit_saturation_report.py \
+  --metrics /path/to/pp_telemetry_output/pp_metrics.json \
+  --output /path/to/saturation_audit_report.txt
+
+# Or use the master test suite runner for full pre-flight validation
+bash scripts/checks/run_telemetry_test_suite.sh
+```
+
+The audit summary report evaluates:
+- System load against quiet-box threshold (`load1 < 2.0`)
+- GPU visibility (`>= 2 GPUs` required for PP/TP)
+- Backend readiness (Level-Zero / OpenCL per stage)
+- Outputs `READY FOR HARDWARE VALIDATION` or `GATED / CONTENDED` verdict
+
+---
+
 ## Acceptance Criteria (ALL required)
 
 | Criterion | Threshold | Measured by |
 |-----------|-----------|-------------|
-| BW usage | >= 410 GB/s per device (>= 90% of 456 GB/s peak) | `saturation_report.sh` |
+| BW usage | >= 410 GB/s per device (>= 90% of 456 GB/s peak) CITATION(docs/Intel Arc B580 Specs _ TechPowerUp GPU Database.html -- B580 memory bandwidth = 456 GB/s; 90% threshold = 410 GB/s derived) | `saturation_report.sh` |
 | XMX matrix engines | `matrix_engines=active` | `[xmx-attrib]` line |
 | nk delta | -10% to -30% vs baseline | `knob_sweep.sh` |
 | nw delta | -10% to -30% vs baseline | same |

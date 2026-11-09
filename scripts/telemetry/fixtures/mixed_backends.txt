@@ -1,0 +1,4 @@
+# Edge telemetry fixture: mixed backends (one Level Zero, one OpenCL)
+[level_zero:gpu:0] Intel(R) Arc(TM) Pro B580
+  EU count: 160
+[opencl:gpu:1] Intel(R) Arc(TM) Pro B580

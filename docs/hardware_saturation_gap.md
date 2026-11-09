@@ -39,7 +39,7 @@ no XMX metrics, no bandwidth data. It gracefully degrades to host-only info.
 | Item | Status | Evidence |
 |---|---|---|
 | `docs/engines/TODO.md` | All items done/dispositioned/shipped/study-complete | 17 items verified |
-| Gate inventory | **18 PASS, 0 PARTIAL, 0 SKIPPED** | `scripts/gate_inventory.sh` |
+| Gate inventory | **20 PASS, 0 PARTIAL, 0 SKIPPED** | `scripts/gate_inventory.sh` |
 | Gate exit-verdict sweep | 18/18 safe | `scripts/checks/check_gate_exit_verdict.sh` |
 | Engine citations | All 13 predicates PASS | `scripts/checks/check_engine_citations.sh` |
 | Build | 100% success, zero errors | `cmake .. + make` |

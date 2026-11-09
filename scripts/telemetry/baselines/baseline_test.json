@@ -1,0 +1,9 @@
+{
+  "timestamp": "2026-11-08T20:35:00Z",
+  "pp_root": "/tmp/pp_telemetry",
+  "stage_count": 2,
+  "stages": [
+    {"stage":0,"role":"pp_stage_0","device_idx":0,"gpu_count":2,"backends":{"level_zero":1,"opencl":1},"load1":"0.45","gpus":[]},
+    {"stage":1,"role":"pp_stage_1","device_idx":1,"gpu_count":2,"backends":{"level_zero":1,"opencl":1},"load1":"0.38","gpus":[]}
+  ]
+}

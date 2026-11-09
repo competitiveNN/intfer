@@ -1130,6 +1130,46 @@ dispatch() { # $1 = label -> runs it
       timeout -k 30 7200 bash "$SCRIPT_DIR/matrices/mutate_device_precond.sh"; return $? ;;
     mutate_run_all_checks.sh)
       timeout -k 30 3600 bash "$SCRIPT_DIR/matrices/mutate_run_all_checks.sh"; return $? ;;
+    mutate_attention.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_attention.sh"; return $? ;;
+    mutate_baseline_management.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_baseline_management.sh"; return $? ;;
+    mutate_benchmark_harness.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_benchmark_harness.sh"; return $? ;;
+    mutate_cross_environment.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_cross_environment.sh"; return $? ;;
+    mutate_dashboard_generator.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_dashboard_generator.sh"; return $? ;;
+    mutate_hw_session.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_hw_session.sh"; return $? ;;
+    mutate_launch_geometry.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_launch_geometry.sh"; return $? ;;
+    mutate_memory_pinning.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_memory_pinning.sh"; return $? ;;
+    mutate_no_direct_git_checkout.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_no_direct_git_checkout.sh"; return $? ;;
+    mutate_pp_ring_health.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_pp_ring_health.sh"; return $? ;;
+    mutate_pp_telemetry.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_pp_telemetry.sh"; return $? ;;
+    mutate_preflight_tooling.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_preflight_tooling.sh"; return $? ;;
+    mutate_rotkv.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_rotkv.sh"; return $? ;;
+    mutate_saturation_audit.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_saturation_audit.sh"; return $? ;;
+    mutate_telemetry_enhancements.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_telemetry_enhancements.sh"; return $? ;;
+    mutate_telemetry_export.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_telemetry_export.sh"; return $? ;;
+    mutate_telemetry_integration.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_telemetry_integration.sh"; return $? ;;
+    mutate_telemetry_metrics.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_telemetry_metrics.sh"; return $? ;;
+    mutate_telemetry_regression.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_telemetry_regression.sh"; return $? ;;
+    mutate_trend_analysis.sh)
+      timeout -k 30 300 bash "$SCRIPT_DIR/matrices/mutate_trend_analysis.sh"; return $? ;;
     *)
       # Seam: an external step directory. It exists because this script is the
       # ENTRY POINT for a ~45 minute stack, so a mutation matrix that invoked it
@@ -1340,7 +1380,7 @@ fi
 if [ -n "${INTFER_RUN_ALL_STEPS:-}" ]; then
   STEPS="$INTFER_RUN_ALL_STEPS"
 else
-  STEPS="gate_inventory.sh check_device_precond.sh check_e2_ctx.sh check_gate_enum.sh check_gate_pop.sh check_gpu_recover.sh check_engine_cert.sh check_checker_matrix_coverage.sh check_build_dir_consumers.sh check_verdict_scope.sh check_dri_probe.sh check_trap_release.sh check_guard_identity.sh check_decode1_copies.sh check_decode1_shipped_anchor.sh check_s1_predicates.sh check_xmx_attrib.sh check_uncached_alloc.sh check_knob_sweep_contract.sh check_durable_claims.sh check_tally_propagation.sh check_tp2_pass_exit.sh check_gate_exit_verdict.sh check_flag_gate_coverage.sh check_engine_citations.sh check_engines_sources_paths.sh check_closing_band_rows.sh check_q4_q5_twin_symmetry.sh check_matrix_sandbox_locks.sh check_hw_constants.sh check_dpas_shape_audit.sh check_env_not_box_state.sh check_destructive_git.sh check_dispatch_steps_consistency.sh check_pending_operator.sh check_nullglob_sites.sh check_act_cache_invalidation.sh check_ladder_sync.sh check_durable_reads.sh check_scripts_live.sh check_pipefail_grep_q.sh check_history_pointers.sh"
+  STEPS="gate_inventory.sh check_device_precond.sh check_e2_ctx.sh check_gate_enum.sh check_gate_pop.sh check_gpu_recover.sh check_engine_cert.sh check_checker_matrix_coverage.sh check_build_dir_consumers.sh check_verdict_scope.sh check_dri_probe.sh check_trap_release.sh check_guard_identity.sh check_decode1_copies.sh check_decode1_shipped_anchor.sh check_s1_predicates.sh check_xmx_attrib.sh check_uncached_alloc.sh check_knob_sweep_contract.sh check_durable_claims.sh check_tally_propagation.sh check_tp2_pass_exit.sh check_gate_exit_verdict.sh check_flag_gate_coverage.sh check_engine_citations.sh check_engines_sources_paths.sh check_closing_band_rows.sh check_q4_q5_twin_symmetry.sh check_matrix_sandbox_locks.sh check_hw_constants.sh check_dpas_shape_audit.sh check_env_not_box_state.sh check_destructive_git.sh check_dispatch_steps_consistency.sh check_pending_operator.sh check_nullglob_sites.sh check_act_cache_invalidation.sh check_ladder_sync.sh check_durable_reads.sh check_scripts_live.sh check_pipefail_grep_q.sh check_history_pointers.sh mutate_attention.sh mutate_baseline_management.sh mutate_benchmark_harness.sh mutate_cross_environment.sh mutate_dashboard_generator.sh mutate_hw_session.sh mutate_launch_geometry.sh mutate_memory_pinning.sh mutate_no_direct_git_checkout.sh mutate_pp_ring_health.sh mutate_pp_telemetry.sh mutate_preflight_tooling.sh mutate_rotkv.sh mutate_saturation_audit.sh mutate_telemetry_enhancements.sh mutate_telemetry_export.sh mutate_telemetry_integration.sh mutate_telemetry_metrics.sh mutate_telemetry_regression.sh mutate_trend_analysis.sh"
 STEPS="$STEPS run_ten_gates.sh"   # SELF-CHECK ONLY -- see the dispatch arm
   # A REAL gate, but it needs a GPU and takes ~30 s, so it sits in the
   # same INTFER_QUICK-off band as check_l0_cite.sh. Quick mode is meant to be

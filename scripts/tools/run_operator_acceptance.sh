@@ -16,11 +16,23 @@ MODEL="${1:-}"
 ROUNDS="${2:-2}"
 
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
-OUT="$ROOT/build/operator_acceptance_$TS"
+OUT="${INTFER_BUILD_DIR:-$ROOT/build}/operator_acceptance_$TS"
 mkdir -p "$OUT"
 
 echo "=== Operator Acceptance Pipeline ==="
 echo "out: $OUT"
+echo ""
+
+# 0. Pre-flight validation (all prerequisites, including memory bounds)
+echo "=== Step 0: Pre-flight hardware validation ==="
+"$ROOT/scripts/tools/check_memory_bounds.sh" > "$OUT/preflight_memory_bounds.txt" 2>&1 || {
+  echo "WARN: pre-flight memory bounds check produced non-zero exit (non-fatal, continuing)"
+  cat "$OUT/preflight_memory_bounds.txt"
+}
+"$ROOT/scripts/tools/preflight_hardware_validation.sh" || {
+  echo "PRE-FLIGHT FAILED — remediate before hardware validation" >&2
+  exit 1
+}
 echo ""
 
 # 1. Quiet-box check
@@ -33,8 +45,28 @@ else
 fi
 echo ""
 
-# 2. Knob sweep
-echo "=== Step 1: knob sweep ==="
+# 2. Stream-identity gates (MUST PASS before any perf claim)
+echo "=== Step 2: Stream-identity gates ==="
+GATE_RESULTS="$OUT/gate_results.txt"
+: > "$GATE_RESULTS"
+for gate in test_cpu_parity test_oracle_equiv test_gguf_roundtrip test_ga64_recip \
+            test_rowpair_equiv test_ksplit_contract; do
+  echo "--- Running $gate ---"
+  bash "$ROOT/scripts/gates/$gate.sh" 2>&1 | tee -a "$GATE_RESULTS"
+  echo ""
+done
+echo "--- Running gate_inventory.sh ---"
+bash "$ROOT/scripts/gate_inventory.sh" 2>&1 | tee -a "$GATE_RESULTS"
+echo ""
+
+# 3. Diagnostic telemetry collection & parsing
+echo "=== Step 3: Diagnostic telemetry collection ==="
+"$ROOT/scripts/telemetry/parse_diagnostic_telemetry.sh" > "$OUT/diagnostic_telemetry.txt" 2>&1
+cat "$OUT/diagnostic_telemetry.txt"
+echo ""
+
+# 4. Knob sweep
+echo "=== Step 4: knob sweep ==="
 if [ -n "$MODEL" ]; then
   "$ROOT/scripts/knob_sweep.sh" "$MODEL" "$ROUNDS" 2>&1 | tee "$OUT/knob_sweep_console.log"
 else
@@ -45,8 +77,8 @@ echo "sweep dir: $SWEEP_DIR"
 cp -r "$SWEEP_DIR" "$OUT/sweep" 2>/dev/null || true
 echo ""
 
-# 3. Saturation report from first usable profile log
-echo "=== Step 2: saturation report ==="
+# 5. Saturation report from first usable profile log
+echo "=== Step 5: saturation report ==="
 REP_LOG="$(ls "$SWEEP_DIR"/*_r1.log 2>/dev/null | head -1)"
 if [ -n "$REP_LOG" ] && [ -f "$REP_LOG" ]; then
   "$ROOT/scripts/tools/saturation_report.sh" "$REP_LOG" > "$OUT/saturation_report.txt" 2>&1
@@ -56,11 +88,12 @@ else
 fi
 echo ""
 
-# 4. Verdict
-echo "=== Step 3: hardware saturation verdict ==="
+# 6. Verdict
+echo "=== Step 6: hardware saturation verdict ==="
 "$ROOT/scripts/tools/hardware_saturation_verdict.sh" \
   --sweep-dir "$SWEEP_DIR" \
   ${REP_LOG:+--log "$REP_LOG"} \
+  --gate-results "$GATE_RESULTS" \
   --json "$OUT/verdict.json"
 VC=$?
 echo ""

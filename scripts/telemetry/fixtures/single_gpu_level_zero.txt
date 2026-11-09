@@ -1,0 +1,4 @@
+# Edge telemetry fixture: single B580 GPU via Level Zero (below TP=2 requirement)
+[level_zero:gpu:0] Intel(R) Arc(TM) Pro B580
+  EU count: 160
+  Memory: 16384 MB

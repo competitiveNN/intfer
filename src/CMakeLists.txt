@@ -4,6 +4,10 @@ target_include_directories(intfer_common PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(intfer_common PUBLIC IntelSYCL::SYCL_CXX)
 add_sycl_to_target(TARGET intfer_common SOURCES common/logger.cpp)
 
+# Top-k sampling utility (pure C++, no SYCL dependency). Always built.
+add_library(intfer_sampling STATIC sampling/topk.cpp)
+target_include_directories(intfer_sampling PUBLIC ${CMAKE_SOURCE_DIR}/include)
+
 # Optional Intel Level-Zero native layer.
 if(INTFER_ENABLE_L0)
   add_library(intfer_l0 STATIC l0/level_zero.cpp)

@@ -27,6 +27,20 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPTS_DIR="${INTFER_SCRIPTS_DIR:-$SCRIPT_DIR}"
 SELF_ABS="$(readlink -f "$0" 2>/dev/null || echo "$0")"
 
+# --- fail closed on a dirty tracked tree ------------------------------------
+# This script's own fixtures embed `git checkout --` (as test data), so any
+# destructive restore in a sibling script would also be reachable here. Refuse
+# to run on a dirty tree so uncommitted work is never at risk.
+if ! git diff --quiet || ! git diff --cached --quiet; then
+  dirty_n="$(git status --porcelain --untracked-files=no | wc -l)"
+  echo "REFUSAL: DIRTY-TREE scope=tracked files=$dirty_n reason=this-script-embeds-git-checkout-fixtures" >&2
+  echo "  This checker embeds git checkout -- patterns in test fixtures and" >&2
+  echo "  would destroy uncommitted work if run over a dirty tree." >&2
+  echo "  Commit or stash first, then re-run." >&2
+  git status --porcelain --untracked-files=no | sed 's/^/  dirty: /' >&2
+  exit 1
+fi
+
 # classify <file>: 1 = VIOLATION (destructive git checkout -- in executable code),
 #                 2 = not a subject (no destructive restore at all)
 # rc=0 is unreachable: any executable `git checkout -- <path>` is always a

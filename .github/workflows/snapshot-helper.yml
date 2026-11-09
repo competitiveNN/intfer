@@ -11,10 +11,29 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run gate-state recorder self-check (fast, no device)
         run: bash scripts/tests/test_gate_state_recorder.sh
-      - name: Shellcheck all libs, checks, and matrices
+      - name: Shellcheck all libs, checks, matrices, and tooling
         run: |
-          shellcheck -S error scripts/lib/*.sh scripts/checks/*.sh scripts/matrices/*.sh
-
+          shellcheck -S error scripts/lib/*.sh scripts/checks/*.sh scripts/matrices/*.sh scripts/tools/*.sh scripts/telemetry/*.sh
+      - name: Cross-environment assertion check
+        run: bash scripts/checks/check_cross_environment.sh
+      - name: Telemetry metrics analyzer check
+        run: bash scripts/checks/check_telemetry_metrics.sh
+      - name: Telemetry end-to-end integration check
+        run: bash scripts/checks/check_telemetry_integration.sh
+      - name: Multi-device PP telemetry check
+        run: bash scripts/checks/check_pp_telemetry.sh
+      - name: Telemetry regression detector check
+        run: python3 scripts/checks/check_telemetry_regression.sh
+      - name: Saturation audit summary check
+        run: bash scripts/checks/check_saturation_audit.sh
+      - name: Baseline management check
+        run: bash scripts/checks/check_baseline_management.sh
+      - name: Telemetry export check
+        run: bash scripts/checks/check_telemetry_export.sh
+      - name: Trend analysis check
+        run: bash scripts/checks/check_trend_analysis.sh
+      - name: Master telemetry & pre-flight test suite runner
+        run: bash scripts/checks/run_telemetry_test_suite.sh
   snapshot-helper:
     needs: lint
     runs-on: ubuntu-latest
@@ -28,6 +47,8 @@ jobs:
           else
             echo "usable=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: Run pre-flight tooling regression check
+        run: bash scripts/checks/check_preflight_tooling.sh
       - name: Run snapshot edge cases and benchmark
         run: bash scripts/tests/run_snapshot_checks.sh
       - name: Run regression matrix tests
@@ -42,4 +63,25 @@ jobs:
           path: |
             build/*_matrix/
             build/regression_matrix/
+          retention-days: 7
+
+  container-telemetry:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set timestamp for artifact paths
+        id: ts
+        run: echo "ts=$(date -u +%Y%m%dT%H%M%SZ)" >> "$GITHUB_OUTPUT"
+      - name: Run box telemetry collection (container, no GPU expected)
+        run: bash scripts/telemetry/collect_box_telemetry.sh /tmp/container_telemetry_${{ steps.ts.outputs.ts }}
+      - name: Parse diagnostic telemetry (container, graceful degrade)
+        run: bash scripts/telemetry/parse_diagnostic_telemetry.sh /tmp/container_telemetry_${{ steps.ts.outputs.ts }}/sycl_devices.txt
+      - name: Cross-environment assertion check (container mode)
+        run: bash scripts/checks/check_cross_environment.sh auto
+      - name: Upload container telemetry artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: container-telemetry-${{ steps.ts.outputs.ts }}
+          path: /tmp/container_telemetry_${{ steps.ts.outputs.ts }}/
           retention-days: 7

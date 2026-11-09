@@ -1018,4 +1018,28 @@ struct LmArgmaxTileParams {
 sycl::event lm_head_argmax_tile(sycl::queue& q, const LmArgmaxTileParams& p,
                                 const sycl::event& dep = {});
 
+// ---------------------------------------------------------------------------
+// rotkv: Hadamard rotation for int8 KV cache (intel-arc-inference-server rotkv).
+// Applies R = H_p · diag(s) / sqrt(p) per row via in-place FWHT, then
+// per-row int8 quantization with FP16 scale. rot_p = floor_pow2(head_dim);
+// head_dim=128 => rot_p=128. Tail (head_dim - rot_p) passes through unrotated.
+// Output: int8 codes [n_rows, head_dim] + FP16 scales [n_rows].
+// kind 0 = null (copy only, no rotation); kind 1 = hadamard (FWHT rotation).
+// ---------------------------------------------------------------------------
+struct RotKvParams {
+  const float* k_in;      // [n_rows, head_dim] device FP32 K input
+  const float* v_in;      // [n_rows, head_dim] device FP32 V input
+  std::int8_t* k_out;     // [n_rows, head_dim] device INT8 K output
+  std::int8_t* v_out;     // [n_rows, head_dim] device INT8 V output
+  float* k_scale;         // [n_rows] device FP16 (stored as float) K scales
+  float* v_scale;         // [n_rows] device FP16 (stored as float) V scales
+  const uint8_t* kind;    // [n_rows] 0=null(copy+quantize) 1=hadamard(FWHT+quantize)
+  uint32_t n_rows;
+  uint32_t head_dim;
+  uint32_t rot_p;         // FWHT prefix (<= head_dim, pow2)
+  float rot_inv_sqrt;     // 1/sqrt(rot_p) FWHT scale
+};
+sycl::event rotkv_fwht_to_int8(sycl::queue& q, const RotKvParams& p,
+                               const sycl::event& dep = {});
+
 }  // namespace intfer::gemm

@@ -166,11 +166,11 @@ Per PLAN.md §5 Option B and §6 "Next steps not started":
 |------|------|------------------|--------|
 | Knob sweep A/B of `INTFER_DECODE1_WG` / `INTFER_XMX_WG` / `INTFER_LA_CONV_PREP_WG` via `scripts/knob_sweep.sh` | Operator A/B on counters | **Yes** — B580 + quiet box (load1<2) | Script ready, operator-gated |
 | Document operator handoff for `knob_sweep.sh` (3 geometry knobs, product enumeration, paired rounds, spread-floor rule) | Doc | No | **This audit** |
-| Greatjedi checkpoint acquisition for quant comparison | External | No | BLOCKED (absent on HF) |
+| Greatjedi checkpoint acquisition for quant comparison | External | No | AVAILABLE ON HF — requires download |
 | OpenVINO NPU probe (`dlopen libopenvino_c.so.2520`) | Code | **Yes** — NPU hardware | NOT connected (lib only in container) |
 
 **Remaining code work (load-insensitive, no hardware):**
-- None — all flags default-ON, dead code removed, gate tally 18 PASS
+- None — all flags default-ON, dead code removed, gate tally 20 PASS
 
 ---
 

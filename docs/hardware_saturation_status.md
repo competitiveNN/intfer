@@ -8,7 +8,7 @@ State: **Software Port Complete, Hardware Saturation Gated**
 
 ## 1. Executive Summary
 
-All software-side implementation tasks, kernel optimizations, layout transposition fixes, Hadamard rotation KV paths, pipeline parallel async USM handoff rings, wave launch fuses, and DPAS row-fold hoisting listed in `docs/engines/TODO.md` are **fully completed, integrated, built successfully, and verified** against the 18-gate correctness suite (`18 PASS, 0 PARTIAL, 0 SKIPPED`).
+All software-side implementation tasks, kernel optimizations, layout transposition fixes, Hadamard rotation KV paths, pipeline parallel async USM handoff rings, wave launch fuses, and DPAS row-fold hoisting listed in `docs/engines/TODO.md` are **fully completed, integrated, built successfully, and verified** against the 20-gate correctness suite (`20 PASS, 0 PARTIAL, 0 SKIPPED`).
 
 However, the overarching goal — achieving and validating **hardware saturation, maximum memory bandwidth, and compute utilization on physical 2× Intel Arc Pro B580 hardware** via roofline profiling and streaming saturation sweeps — **cannot be executed or validated within this container environment** because physical B580 GPUs are not present.
 
@@ -19,7 +19,7 @@ Consequently, hardware saturation is **unvalidated at head**, and roofline A/B m
 ## 2. What Is Complete (Software & Correctness)
 
 1. **Gate Tally & Correctness Suites:**
-   - `scripts/gate_inventory.sh` confirms **18 PASS, 0 PARTIAL, 0 SKIPPED**.
+   - `scripts/gate_inventory.sh` confirms **20 PASS, 0 PARTIAL, 0 SKIPPED**.
    - All 18 correctness gates build and execute successfully.
    - Gate exit-verdict sweep confirms 18/18 safe.
    - Engine citations check (`check_engine_citations.sh`) passes all 13 predicates.

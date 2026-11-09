@@ -1,0 +1,5 @@
+# Edge telemetry fixture: malformed garbage data
+!!!not sycl-ls output!!!
+random garbage
+ERROR: device enumeration failed
+exit code 1

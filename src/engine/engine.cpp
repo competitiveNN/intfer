@@ -1478,7 +1478,24 @@ void Engine::run_linear_tp_dpas48(int tensor_index,
     // inferred from a return value.
     const bool declined =
         (kernel_evt == sycl::event{}) || (kernel_evt == dep);
-    if (declined) kernel_evt = gemm::quant_gemm_dpas48(q, p, dep);
+    if (declined) {
+      kernel_evt = gemm::quant_gemm_dpas48(q, p, dep);
+      // Second fallback: if the 1D DPAS path also declines, use the legacy
+      // tiled kernel. Without this, an empty event is pushed and the output
+      // buffer is never written — subsequent readback would read stale data.
+      if (kernel_evt == sycl::event{} || kernel_evt == dep) {
+        kernel_evt = gemm::quant_gemm_forward_usm(q,
+                                     ws_[d].act,
+                                     sc.code_usm[d],
+                                     sc.scale_usm[d],
+                                     alpha,
+                                     ws_[d].out,
+                                     M, N_local, t.K,
+                                     sc.group_size,
+                                     sc.scheme,
+                                     dep);
+      }
+    }
     kernel_events.push_back(kernel_evt);
     // INTFER_TILE_SCHED (PLAN.md 1.3, default ON via INTFER_NO_TILE_SCHED): the prefill tiled kernel
     // can run its n_blocks tiles from a per-device SLM work-stealing claim

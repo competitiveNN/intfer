@@ -35,7 +35,7 @@ run_matrix scripts/matrices/mutate_roofline.sh "Roofline matrix (emerging type)"
 
 # Attest the regression run itself, even though it has no single mutation target.
 . "$ROOT/scripts/lib/_gate_snapshot.sh"
-STAMP="$ROOT/build/regression_matrix/last_pass.stamp"
+STAMP="${INTFER_BUILD_DIR:-$ROOT/build}/regression_matrix/last_pass.stamp"
 mkdir -p "$(dirname "$STAMP")"
 gate_snap_attest "$STAMP.attestation" >/dev/null 2>&1 || true
 {
