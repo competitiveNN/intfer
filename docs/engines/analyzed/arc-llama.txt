@@ -1,0 +1,31 @@
+Analyzed source: offbyonebit/arc-llama
+Local clone: upstream_clones/arc-llama
+Date reviewed: 2026-12-10
+
+### Summary of Engine Architecture
+Not an engine: a Python control-plane/launcher ("Run local LLMs on your Intel Arc GPU with one command") that detects the Arc card, installs a portable llama.cpp runtime (Vulkan default, SYCL on request), downloads a fitting model and serves it with a web UI plus OpenAI/Ollama-compatible APIs. It owns model discovery/registration, runtime install/update/rollback, launch policy, autotuning, benchmarking, MTP tuning, resource leases and GPU ownership -- but delegates actual inference to llama.cpp subprocesses.
+
+### Deep Code Inspection Findings
+- Read README.md, docs/architecture.md:1-40 and the module map (src/arc_llama/ has 234 files, 184 further modules). Inspected src/arc_llama/mtp_tuning.py:1-40, speculation.py:25-130, autotune.py:49-355, benchmark.py:42-345.
+- MTP TUNING (mtp_tuning.py:9-11, MTP_KEYS at :27-35): staged, opt-in tuning of spec_type, spec_draft_name/model/ngl, spec_draft_n_max, spec_draft_p_min and speculation_result. "Every exit restores the original axes unless a winner passes fresh confirmation measurements" -- a confirmation gate before a tuned value persists.
+- DRAFT DISCOVERY (speculation.py:48-103): `discover_drafts` enumerates draft candidates for a target, `_family`/`_weight_mb` rank them, `effective_confidence` (:130) resolves the confidence flag.
+- AUTOTUNE FINGERPRINTING (autotune.py:76-198): `driver_stack_key()` hashes the driver/engine stack, `compute_fingerprint` combines it with the model, `fingerprint_matches` invalidates stale tuned state (`reset_tuned_state_if_stale`). That is exactly the discipline the awesome-b70 Mesa finding demands: a tuned result is only valid for the driver stack it was measured on.
+- VRAM READING (benchmark.py:83-198): `_find_drm_card` by PCI slot, `_read_vram_used/_read_vram_total` from sysfs, `_read_pid_vram_mb` per process -- per-process VRAM accounting.
+- intfer: `rg -n -i 'fingerprint|driver_stack' scripts/ src/` and `rg -n -i 'spec_draft_n_max|effective_confidence' src/ include/` were the checks; intfer's MTP/draft code has no driver-stack-keyed tuned-state invalidation and no confirmation-gated tuner.
+
+### Candidates for TODO.md (Directly helps 27B DashQ INT2 on 2x B580)
+NAME | upstream file:line | what it does | intfer seam | round trips/launches removed | weight-format wall? | no-P2P? | effort | already shipped?
+Driver-stack-keyed tuned-state invalidation | upstream/src/arc_llama/autotune.py:76-198 | Fingerprints the driver/engine stack + model; a tuned value is reset when the stack changes | intfer has no tuned-state fingerprinting (`rg -n -i 'fingerprint|driver_stack' scripts/ src/` => no relevant match); baselines are managed by scripts/telemetry/manage_baselines.py | none (avoids invalid comparisons) | no | no | S | absent in intfer
+Confirmation-gated MTP tuning | upstream/src/arc_llama/mtp_tuning.py:9-35 | Stages MTP knobs (spec_type, n_max, p_min...), restores originals on exit unless a winner passes fresh confirmation measurements | intfer's MTP/draft knobs are set by env; no staged tuner with a confirmation gate | none (tuning discipline) | no | no | M | absent in intfer
+Per-process VRAM accounting | upstream/src/arc_llama/benchmark.py:83-198 | Reads per-card VRAM from sysfs by PCI slot and per-PID VRAM from /proc | intfer has scripts/telemetry/collect_box_telemetry.sh (card-level) but no per-PID VRAM accounting | none | no | no | S | partial (card-level only)
+Draft-candidate discovery/ranking | upstream/src/arc_llama/speculation.py:25-130 | Enumerates and ranks draft models by family and weight size, resolves the confidence flag | intfer's draft path is a single configured source | none | no | no | M | absent in intfer
+
+### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
+NAME | upstream file:line | what it does | intfer seam | round trips/launches removed | weight-format wall? | no-P2P? | effort | already shipped?
+Portable llama.cpp runtime install/rollback | upstream/src/arc_llama/runtime_update.py:1 | Installs/updates/rolls back a portable llama.cpp runtime per backend | none | - | engine-specific | no | L | -
+Model catalog / HF search / GGUF registration | upstream/src/arc_llama/models.py:1 | Discovers, registers and downloads GGUFs | none | - | GGUF-specific | no | L | -
+Plugin/skill extension API | upstream/src/arc_llama/plugin_api.py:1 | Optional extensions isolated behind a plugin API | none | - | no | no | M | -
+
+### Disposition
+- Status: REVIEWED
+- Action: Documented; driver-stack fingerprinting, confirmation-gated MTP tuning, per-PID VRAM accounting and draft ranking in TODO.md; runtime/catalog/plugin plumbing in TODO_EXTRA.

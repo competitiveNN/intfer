@@ -1,0 +1,34 @@
+Analyzed source: joshdev-de/qwen38-arc-pro-b70
+Local clone: upstream_clones/qwen38-arc-pro-b70
+Date reviewed: 2026-12-10
+
+### Summary of Engine Architecture
+Not an engine: a measured evaluation lab for running **Qwen3.8-27B on one Arc Pro B70 (32 GB)**, aimed at agentic use (Hermes Agent). It compares vLLM XPU v0.33.0 (production, RedHatAI INT4 W4A16 + fp8 KV + MTP 3), llama.cpp SYCL, llm-scaler, OVMS, and several 4-bit weight builds, and ships the bench scripts (speedbench.py, parbench.py, longctx.py, evalset.py, prefix_check.py, powerbench.sh, mannbench.py). NOTES.md (361 lines) + README.md (954 lines) are the records.
+
+### Deep Code Inspection Findings
+- Read NOTES.md:1-200 and README.md header; mapped scripts/ (bench_decode.py, canary.py, concurrency.py, evalset.py, longctx.py, mannbench.py, parbench.py, pfxtest.py, powerbench.sh, prefix_check.py, run_llama.sh, run_ovms.sh, run_sglang.sh, run_vllm.sh, speedbench.py, stream_tools.py, suite.sh, sweep1-7.sh, vramprobe*.sh).
+- Power-cap sweep (NOTES.md power-cap section, powerbench.sh): power1_cap at /sys/bus/pci/devices/0000:01:00.0/hwmon/hwmon0/power1_cap is runtime-writable (default 312 W), takes effect with no restart. Measured knee: 200->180 W costs 0.9% decode, 180->150 W costs 3.4%; tokens-per-Wh rises 1040 -> 1330 (single) and 2370 -> 3170 (4 clients) at 180 W. Persisted via a udev rule (99-b70-power-cap.rules:1).
+- Compile-cache mount (NOTES.md "Compile-cache mount"): mounting ~/.cache/vllm-xpu/{vllm,neo_compiler_cache} cut container recreate 180 s -> 80-95 s by loading AOT compile artifacts instead of rebuilding.
+- Telemetry forcewake workaround (NOTES.md "B70 stuck temperature/fan", IGCIT #1574): holding /sys/kernel/debug/dri/<dev>/forcewake_all open refreshes frozen hwmon telemetry; a 0.5 s hold every 10 s gave correct fan/power readings.
+- Engine comparison: vLLM stays production (same single-stream speed, ~1.5x concurrency, ~1.5x prefill over llama.cpp); llama.cpp Q4_K_M is the best GGUF fallback; MTP 3 vs 4 trade-off measured (MTP 4: 70.1 t/s single but 147 t/s @4 clients, ~8k less KV); DSpark speculator leaves only 3.45 GiB KV => 48k context, unusable on one B70.
+- intfer has NONE of the operational tooling: `rg -n -i 'power1_cap|powercap' scripts/ src/ include/` => no matches; `rg -n -i 'compile.cache|compiler_cache|ocloc cache' ...` => no matches; `rg -n -i 'forcewake' scripts/ src/` => no matches.
+
+### Candidates for TODO.md (Directly helps 27B DashQ INT2 on 2x B580)
+NAME | upstream file:line | what it does | intfer seam | round trips/launches removed | weight-format wall? | no-P2P? | effort | already shipped?
+Power-cap knee sweep + udev persistence | upstream/powerbench.sh:1 + upstream/99-b70-power-cap.rules:1 | Sweeps /sys .../power1_cap and measures tok/s + tok/Wh; persists the chosen cap by udev rule (no restart needed) | intfer has no power-cap tooling (`rg -n -i 'power1_cap|powercap' scripts/ src/ include/` => no matches); telemetry lives in scripts/telemetry/collect_thermal_power.sh (read-only collection) | none (ops/energy, not kernels) | no | no | S | absent in intfer
+Compile-cache reuse for AOT kernels | upstream/NOTES.md (Compile-cache mount section) + run_vllm.sh | Reuses cached AOT compiler output across restarts (180 s -> 80-95 s recreate) | intfer builds with scripts/build.sh; no compile-cache mount/reuse layer (`rg -n -i 'compile.cache|compiler_cache' ...` => no matches) | none (startup-time, not steady state) | no | no | S | absent in intfer
+Telemetry forcewake refresh workaround | upstream/b70-telemetry-kick.sh:1 + b70-telemetry-kick.service:1 | Holds forcewake_all open briefly every 10 s so hwmon temp/fan/power stay live (IGCIT #1574) | intfer's scripts/telemetry/collect_thermal_power.sh reads hwmon but has no forcewake handling (`rg -n -i 'forcewake' scripts/ src/` => no matches) | none | no | no | S | absent in intfer
+Deterministic speedbench suite | upstream/speedbench.py:1 | Fixed prompts (code/prose/JSON), temp 0, reproducible to 0.1 t/s across engines | intfer has scripts/telemetry/run_benchmark_harness.py; compare methodology | none | no | no | S | partial (intfer has its own harness)
+Prefix-cache correctness check | upstream/prefix_check.py:1 | Verifies prefix-cache hits and correctness (24/24, hit %) | intfer has PrefixCache; compare checker | none | no | no | S | partial (intfer has PrefixCache; verify a correctness checker exists)
+MTP depth trade-off data | upstream/NOTES.md (MTP 2/3/4 rows) | MTP 3 vs 4 measured: 70.1 t/s single but 147 t/s @4 clients and ~8k less KV | intfer MTP/draft code (src/engine) | fewer draft rounds | no | no | - | data point
+
+### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
+NAME | upstream file:line | what it does | intfer seam | round trips/launches removed | weight-format wall? | no-P2P? | effort | already shipped?
+W4A16 / AWQ / GPTQ int4 weight builds | upstream/NOTES.md (weights table) | Compares RedHat INT4, GPTQ, AWQ g32, AutoRound w4a16/w4a8 on vLLM XPU | intfer/src/gemm/quant_gemm.cpp | - | yes (non-DashQ formats) | no | - | -
+OVMS / OpenVINO INT4 + MTP | upstream/run_ovms.sh:1 | OVMS 2026.5.0 with NNCF INT4_ASYM g128 and built-in MTP | none | - | yes (OpenVINO IR format) | no | L | -
+DSpark / DFlash2 speculator | upstream/NOTES.md (DSpark row) | 4 GB speculator leaves 3.45 GiB KV => 48k context on one B70 | intfer draft path | - | checkpoint-specific | no | L | -
+llm-scaler / SGLang comparison | upstream/run_sglang.sh:1 | Alternative serving stacks measured on B70 | none | - | engine-specific | no | L | -
+
+### Disposition
+- Status: REVIEWED
+- Action: Documented; 7 operational/benchmark candidates for TODO.md (power-cap sweep, compile-cache reuse, forcewake telemetry, speedbench, prefix check, MTP depth data); weight-format/engine variants in TODO_EXTRA.

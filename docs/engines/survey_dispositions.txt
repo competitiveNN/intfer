@@ -267,3 +267,54 @@ gufo near-miss INTFER_MLP_PARTIAL_DOWN / INTFER_LA_OUT_TP2 | intfer's own TP=2 s
 # RadianceMemory: PARTIALLY ACCEPTED (KV autoquant + GDN kernels + Hadamard reference transferable)
 # RadianceSwap: PARTIALLY ACCEPTED (all-reduce sequencer transferable; multi-model serving to TODO_EXTRA)
 # mdma: PARTIALLY ACCEPTED (memory pre-reservation + Level Zero reference transferable)
+
+# ---------------------------------------------------------------------------
+# 2026-12-10 batch. INFORMED-FROM-SCRATCH unless stated; all citations are in
+# docs/engines/analyzed/<source>.txt with upstream/<clone-relative> and intfer/
+# repo-relative paths. Nothing was copied as-is.
+# poorseek: INFORMED-FROM-SCRATCH (stochastic spec verify; Xe subgroup GDN prefill
+#   recurrence shape; dedicated L0 copy-engine queue probe) + REJECTED WITH REASON
+#   for GGUF/IQ dequant, MoE expert cache/tiers, XMX grouped expert GEMM, GPU MTP
+#   drafter tied to GGUF projections (weight-format/model wall).
+# llama.cpp-arc-a770-sycl: REJECTED WITH REASON for all kernels (GGUF K-quant block
+#   types only, MoE GLU needs MUL_MAT_ID, DSV4_HC is Qwen4-specific); fused INT2
+#   gate+up+silu and command-graph capture are ALREADY SHIPPED in intfer.
+# Lumine2-XPU: INFORMED-FROM-SCRATCH for one activations-only fusion (fused GDN
+#   preprocess); REJECTED WITH REASON for FP8/INT8/BF16/QuaRot weights (format wall),
+#   TP2 P2P (no-P2P box), Triton/PyTorch stack.
+# intel-arc-local-ai: INFORMED-FROM-SCRATCH for three measurement/discipline items
+#   (dev2dev A/B harness, commit-ceiling guard, page-cache warmup rule); the repo has
+#   no engine kernels to port.
+# Strata-Void: REJECTED WITH REASON (IQ4_XS/IQ4_NL dequant = format wall; ckpt/slot
+#   features ALREADY SHIPPED or not applicable; SYCL peer-device tier is a stub).
+# XeDeek: INFORMED-FROM-SCRATCH (M=2..8 XMX verify split-k; LSC cache-hint properties;
+#   device top-k logits extract; getenv hoist; bounded-spin event wait); REJECTED WITH
+#   REASON for MXFP4/NVFP4/W4A16/W3A16/GPTQ/AutoRound loaders, MoE, MLA/QSA kernels.
+# intel-arc-models-runner: REJECTED WITH REASON (OpenVINO GenAI Python runner; GGUF
+#   flash-stream demonstrator; no DashQ INT2 kernel/runtime, no TP/PP collectives).
+# ollama-intel-arc: INFORMED-FROM-SCRATCH for three ops probes (ZES_ENABLE_SYSMAN
+#   preflight, configurable VRAM headroom, SYCL/UR immediate-command-list A/B);
+#   container/deployment wrapper, no engine kernels.
+# SergiioB-intel-arc-pro-b70-inference-cookbook: INFORMED-FROM-SCRATCH for five
+#   discipline items (power/clock equalization record, benchmark shape manifest,
+#   spec-vs-serial parity gate, prefix-cache+spec correctness probe, cap-sensitivity
+#   A/B); REJECTED WITH REASON for FP8/GPTQ/EXL3/TensorFold routes and oneCCL/P2P
+#   TP patches (format wall / no P2P).
+# inferzero: INFORMED-FROM-SCRATCH (pipelined host-memory TP reduce-scatter no-P2P
+#   path; TP watchdog/io_beat; chunked GDN prompt kernel); REJECTED WITH REASON for
+#   P2P/devsync TP modes, GGUF repack, MoE expert SSD store.
+# Aila: INFORMED-FROM-SCRATCH (native L0 command-list replay concept; device argmax +
+#   top2 margin; margin-gated verify width; async copy-engine checkpoint capture;
+#   host-resident embed gather; split-K decode attention); REJECTED WITH REASON for
+#   NF4/W8A16 bodies, AdaptiveCache/QSA/PLE (model/arch mismatch; kernels closed-source).
+# XeMaya: INFORMED-FROM-SCRATCH (PP2 async stage overlap; auto PP split/capacity
+#   planner; XMX large-GRF build gate); REJECTED WITH REASON for MoE expert tiers,
+#   remote-PP/indexer/PLE/VMM KV streaming (model-specific).
+# arc-pro-b70-ubuntu-gpu-speedup-bugfixes: INFORMED-FROM-SCRATCH (VRAM-full
+#   degradation; clear-flag-on-skip invariant; relaxed L0 >4GB alloc; size-thresholded
+#   BLAS routing); REJECTED WITH REASON for MoE MMVQ, K-quant subgroup DMMV, Q8_0
+#   reorder, BF16 GET_ROWS, Vulkan warptile/Xe3 (format/engine/arch walls).
+# duncanmcqueen-intel-arc-pro-b70-inference-cookbook: INFORMED-FROM-SCRATCH for ops
+#   records (power-cap ceiling, KV dtype long-context enabler, CUDAGraph memory
+#   unaccounted lesson); REJECTED WITH REASON for GPTQ/FP8/EXL3/TensorFold routes.
+# Arc-Power: REJECTED WITH REASON (clone is empty/unreachable; nothing read).

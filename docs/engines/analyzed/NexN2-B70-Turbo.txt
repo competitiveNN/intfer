@@ -1,0 +1,32 @@
+Analyzed source: newjordan/NexN2-B70-Turbo
+Local clone: upstream_clones/NexN2-B70-Turbo
+Date reviewed: 2026-12-10
+
+### Summary of Engine Architecture
+A deployment/benchmark package for Nex-N2-mini (Qwen3.5-35B-A3B MoE) on a single Intel Arc Pro B70, built on llama.cpp + the SYCL backend. Its transferable content is a SYCL MoE "reorder" (SoA expert-weight layout) PR, a set of exact NX2 MoE fusions, and a rigorous measurement/gating harness (release gate with promotion bar + guardrails, cross-device validation runner, CPU-contention probe). The IQ3_A770 branch is a single-card 16 GB residency exploration for a 256-expert MoE, hitting the weight-format wall for DashQ INT2. No kernels are in-tree: the llama.cpp patches are shipped as patch files under upstream_clones/NexN2-B70-Turbo/patches/.
+
+### Deep Code Inspection Findings
+Read: README.md, docs/{iq3-a770-block-layout, a770-iq3-mixed-down-recipe, a770-iq3-expert-residency, sycl-pr-cross-device-validation, tensor-split-test-handoff, upstream-sycl-readiness, kernel-release-gate, methodology, lab-report, reap-expert-pruning-plan, reap-results, packaging-checklist, HF_MODEL_CARD}.md, plus eval/memory/{bakeoff, contention_probe, detail_probes}.py and eval/nx2/{run_tensor_split_claim.sh, run_sycl_pr_cross_device.sh, run_kernel_release_gate.sh, summarize_kernel_release_gate.py}.
+
+- MoE reorder: extends the dense SYCL SoA reorder to fused MoE mul_mat_id for Q4_K/Q5_K/Q6_K, incl. per-expert reorder and a Q5_K reordered DMMV (upstream_clones/NexN2-B70-Turbo/docs/upstream-sycl-readiness.md:33-40). MoE-only; intfer has no MoE op (grep for moe|expert|mul_mat_id over intfer/src and intfer/include: no matches).
+- Release gate: a promotion bar (+2.0% on the primary Q5 ctx0 row, must exceed 2x combined SEM) plus guardrails (Q4 -1%, long-ctx -3%, PPL +0.5%, targeted MUL_MAT_ID pass) encoded as code, not prose (upstream_clones/NexN2-B70-Turbo/eval/nx2/summarize_kernel_release_gate.py:31-35,153-205). intfer has gates but no equivalent promotion/guardrail decision script (grep release.?gate|HF_UPDATE over intfer/scripts: no matches).
+- Cross-device validation: a fixed protocol (targeted op correctness, opt-on vs opt-off decode, PPL before/after, device+driver in the report) with a runner that emits MANIFEST/device.txt/SUMMARY.md (upstream_clones/NexN2-B70-Turbo/eval/nx2/run_sycl_pr_cross_device.sh:39-155; docs/sycl-pr-cross-device-validation.md:12-18). intfer's TP2 gate reports t/s targets (intfer/scripts/gates/test_tp2_27b.sh:7) but has no such manifest-per-run harness.
+- Contention probe: measures decode t/s while a CPU job runs, because some layers decode on the CPU (upstream_clones/NexN2-B70-Turbo/eval/memory/contention_probe.py:2-13,34-88). intfer has no CPU-contention decode probe (grep contention over intfer/src: no matches).
+- Tensor-split handoff: a one-command A/B of layer-split vs tensor-split with Turbo toggles (upstream_clones/NexN2-B70-Turbo/eval/nx2/run_tensor_split_claim.sh:39-67). intfer's TP2 is native sharding (intfer/src/quant_spec.cpp:162-163), not a llama.cpp -sm tensor knob, so the script itself doesn't transfer; the A/B-with-same-binary discipline does.
+- Graph replay: recorded negative result, SYCL graph replay is a 5x slowdown on B70/Level Zero 1.15 (upstream_clones/NexN2-B70-Turbo/docs/upstream-sycl-readiness.md:102-106). intfer already captures the decode loop in a SYCL command graph (intfer/include/intfer/engine.hpp:12-13,28).
+
+### Candidates for TODO.md (Directly helps 27B DashQ INT2 on 2x B580)
+RELEASE-GATE-DECISION-SCRIPT | upstream_clones/NexN2-B70-Turbo/eval/nx2/summarize_kernel_release_gate.py:31 | promotion bar + guardrails as executable decision (returns HF_UPDATE_WORTHY/NO_HF_UPDATE) | intfer/scripts/gates/test_tp2_27b.sh:7 (reports t/s targets only; no gate script: grep release.?gate over intfer/scripts found none) | 0 kernel launches (tooling) | no | no | S | no
+CROSS-DEVICE-RUN-MANIFEST | upstream_clones/NexN2-B70-Turbo/eval/nx2/run_sycl_pr_cross_device.sh:39 | per-run MANIFEST.txt + device.txt + SUMMARY.md so a B580 result is reproducible and attributable | intfer/scripts/gates/test_tp2_27b.sh:7 | 0 kernel launches (tooling) | no | no | S | no
+CPU-CONTENTION-DECODE-PROBE | upstream_clones/NexN2-B70-Turbo/eval/memory/contention_probe.py:34 | fixed-prompt, fixed n_predict decode t/s under an optional CPU load, with a <=10% gate | intfer/scripts/bench/bench_chat.sh:105 (TTFT/TPOT reported, no contention arm) | 0 kernel launches (tooling) | no | no | S | no
+FIRST-TOKEN-LAZY-WORK-CONTROL | upstream_clones/NexN2-B70-Turbo/docs/methodology.md:48 | first-token timing to prove lazy reorder/compile work has no prefill penalty | intfer/scripts/bench/bench_chat.sh:105 (ttft measured) | 0 kernel launches (tooling) | no | no | S | partial (ttft exists, no lazy-work A/B)
+
+### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
+IQ3_A770-KQUANT-STYLE-BLOCK | upstream_clones/NexN2-B70-Turbo/docs/iq3-a770-block-layout.md:59 | codebook-free 3.19 bpw block (Q3_K field order, direct bit unpack) for dp4a | intfer/src/quant_spec.cpp:87 (INT2 scheme is DashQ-native) | n/a | YES: IQ3/GGUF-K-quant, not DashQ INT2 | no | L | no
+MIXED-DOWN-2LEVEL-POLICY | upstream_clones/NexN2-B70-Turbo/docs/a770-iq3-mixed-down-recipe.md:16 | per-layer quant mix (uniform floor + extra bits on top-importance layers) | intfer/src/quant_spec.cpp:123-126 (fixed per-role ladder) | n/a | YES: requires re-quantisation | no | M | no
+EXPERT-RESIDENCY-SWITCHING | upstream_clones/NexN2-B70-Turbo/docs/a770-iq3-expert-residency.md:8 | keep the routed expert set resident and switch groups | intfer/src/engine/engine.cpp (dense path; no MoE: grep expert over intfer/src found none) | n/a | no (but MoE-specific) | no | L | no
+REAP-ROUTER-EXPERT-PRUNING | upstream_clones/NexN2-B70-Turbo/docs/reap-expert-pruning-plan.md:20 | prune experts by router-weighted activation saliency | intfer/src/engine/engine.cpp (no MoE) | n/a | no (MoE-specific) | no | L | no (upstream dropped: reap-results.md:1)
+
+### Disposition
+- Status: REVIEWED
+- Action: INFORMED-FROM-SCRATCH on the release-gate decision script, cross-device run manifest, and CPU-contention probe; MoE reorder/IQ3 items rejected for the 27B DashQ INT2 path (no MoE op; GGUF K-quant weight format).

@@ -4,13 +4,37 @@
 # where that source's review findings live (dated by the day of the review).
 # All review history lives ONLY in those files -- this file carries no findings.
 
-# llamacpp
+https://github.com/bpx03/QEngine
+https://github.com/dingyiyuan/poorseek
+https://github.com/NeusoftYNeoHuai/llama.cpp-arc-a770-sycl
+https://github.com/BFvX/Lumine2-XPU
+https://github.com/lygsam75-buddy/intel-arc-local-ai
+https://github.com/joshdev-de/qwen38-arc-pro-b70
+https://github.com/Jumbomuffin777/Strata-Void
+https://github.com/fdkevin0/XeDeek
+https://github.com/techdeveloper-org/intel-arc-models-runner
+https://github.com/riceharvest/awesome-b70
+https://github.com/eleiton/ollama-intel-arc
+https://github.com/SergiioB/intel-arc-pro-b70-inference-cookbook
+https://github.com/rizagp/inferzero
+https://github.com/YamsSE/Arc-Power
+https://github.com/nxtlvlyt/b-line
+https://github.com/SergiioB/xe-serve
+https://github.com/Blackwood416/Aila
+https://github.com/marfrit/arcint
+https://github.com/Jumbomuffin777/XeMaya
+https://github.com/Hal9000AIML/arc-pro-b70-ubuntu-gpu-speedup-bugfixes
+https://github.com/offbyonebit/arc-llama
+https://github.com/CAMonett/qwengine-b70
+https://github.com/Red-Weasel/machx-inference-engine
+https://github.com/edagher92-coder/arc-llm-lab
+https://github.com/snailium/llama.cpp-sycl-intel-b70
+https://github.com/supernovae/intel-arc-inference-lab
+https://github.com/newjordan/NexN2-B70-Turbo
+https://github.com/duncanmcqueen/intel-arc-pro-b70-inference-cookbook/blob/master/docs/qwen38-27/QWEN38-VLLM-XPU.md
 
-# intel focused
-
-# moe
-
-# other
+# papers
+https://arxiv.org/abs/2603.14591
 
 # REVIEWED BUT NOT IMPLEMENTED (each declined/falsified with its reason in the history file):
 #   sgl FMHA/MLA Cutlass attention + MoE w4a16, vllm int4 Marlin WNA16, beellama
@@ -25,4 +49,17 @@
 #   INTFER_LA_CONV_PREP_WG launch-geometry knob -- analyzed/llamacpp.txt (norm.cpp survey).
 #   scripts/knob_sweep.sh knob-product A/B harness -- analyzed/grimoire.txt.
 
+# 2026-12-10 batch (all lines above # papers, plus the papers entry):
+#   dingyiyuan/poorseek, NeusoftYNeoHuai/llama.cpp-arc-a770-sycl, BFvX/Lumine2-XPU,
+#   lygsam75-buddy/intel-arc-local-ai, joshdev-de/qwen38-arc-pro-b70,
+#   Jumbomuffin777/Strata-Void, fdkevin0/XeDeek, techdeveloper-org/intel-arc-models-runner,
+#   riceharvest/awesome-b70, eleiton/ollama-intel-arc, SergiioB/intel-arc-pro-b70-inference-cookbook,
+#   rizagp/inferzero, YamsSE/Arc-Power, nxtlvlyt/b-line, SergiioB/xe-serve, Blackwood416/Aila,
+#   marfrit/arcint, Jumbomuffin777/XeMaya, Hal9000AIML/arc-pro-b70-ubuntu-gpu-speedup-bugfixes,
+#   offbyonebit/arc-llama, CAMonett/qwengine-b70, supernovae/intel-arc-inference-lab,
+#   newjordan/NexN2-B70-Turbo, duncanmcqueen/intel-arc-pro-b70-inference-cookbook (QWEN38-VLLM-XPU.md)
+#   -- reviewed; per-source findings in docs/engines/analyzed/<name>.txt
+#      (SergiioB and duncanmcqueen keep their '-' suffixed clone names), dispositions
+#      in survey_dispositions.txt, index updated in REVIEWED.md.
+# Earlier batches: reviewed; see REVIEWED.md.
 # All sources previously listed here have been reviewed; see REVIEWED.md.

@@ -1,0 +1,44 @@
+Analyzed source: arxiv 2603.14591 -- FlashHead
+Local clone: none (paper; fetched https://arxiv.org/abs/2603.14591 on 2026-12-10)
+Date reviewed: 2026-12-10
+
+### Summary of Engine Architecture
+FlashHead (Tranheden, Ahmed, Dubhashi, Matthiesen, von Essen) is a training-free drop-in
+replacement for the dense classification (output / lm_head) layer. It reframes the head as
+a retrieval problem: (1) balanced clustering of the vocabulary into compact hardware-
+efficient tensors, (2) multiprobe retrieval extended to LM heads so thousands of clusters
+are scored in parallel, (3) an inference-time sampling mechanism that extends retrieval
+beyond top tokens so probabilistic sampling still covers the full vocabulary, and
+(4) selective quantization for low-bit computation in the head. Reported up to 1.75x
+model-level inference speedup on Llama-3.2, Gemma-3 and Qwen-3 with maintained output accuracy.
+
+### Deep Code Inspection Findings
+- Paper only: no source tree to read. Abstract and claimed contributions taken from
+  https://arxiv.org/abs/2603.14591 (HTML: https://arxiv.org/html/2603.14591v1).
+- Relevance to intfer: the head is a real cost. intfer's own census (docs/seam_audit_b.md:18-31)
+  lists `lm_head (x1/token): run_lm_head_f16, DPAS INT8 path (XMX active here)`; docs/next_plan.md:111
+  gives EMBED+LM_HEAD 0.64 ms of the per-token breakdown; docs/seam_audit_b.md:36 records kernel
+  ~700us, wall 1.4-4.7 ms for the lm_head input seam. So anything that removes head work is
+  directly on the 27B path.
+- The weight-format question: FlashHead is quantization-aware in the head (selective
+  quantization), but its core ideas (cluster the vocabulary, score only the probed clusters,
+  sample across the full vocabulary) do not require changing the model's weight format --
+  they are an alternative head STRUCTURE. That is important: it could in principle sit on top
+  of DashQ INT2 weights, unlike a re-quantization scheme.
+- Caveat: the paper reports no Intel Arc or SYCL measurement; its 1.75x is on CUDA-class
+  consumer hardware. The clustering/probe kernels would have to be written for XMX/OpenCL C
+  and their bit-exactness against intfer's dense head verified (intfer requires bit-identical
+  greedy output; approximate cluster probing may not be bit-exact -- that must be checked).
+
+### Candidates for TODO.md (Directly helps 27B DashQ INT2 on 2x B580)
+NAME | upstream file:line | what it does | intfer seam | round trips/launches removed | weight-format wall? | no-P2P? | effort | already shipped?
+Retrieval-style output head (FlashHead) | upstream/arxiv:2603.14591 (paper, no code) | Replaces the dense full-vocabulary lm_head with balanced clustering + multiprobe retrieval + full-vocab sampling + selective head quantization; up to 1.75x model speedup | intfer/src/engine/engine.cpp:1077 (TP-sharded run_lm_head_f16 path) and docs/seam_audit_b.md:31 (head is 1 per token, XMX active) | Shrinks head GEMM work from N=full vocab to probed clusters | no (head structure, not weight format) -- but selective head quantization itself is a quant scheme to reconcile with DashQ INT2 | no | L | absent in intfer
+Probe: is intfer's head a measurable fraction? | upstream/arxiv:2603.14591 (motivation) | Paper says the head can be 50% of inference compute; intfer's own numbers are 0.64 ms of the token split (docs/next_plan.md:111) | intfer/docs/next_plan.md:111 | - | no | no | S (measure first) | not measured as a fraction
+
+### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
+NAME | upstream file:line | what it does | intfer seam | round trips/launches removed | weight-format wall? | no-P2P? | effort | already shipped?
+Selective head quantization for low-bit head compute | upstream/arxiv:2603.14591 | Quantizes head clusters selectively | intfer/src/quant/output.cpp | - | yes (a head quant scheme competing with DashQ INT2) | no | M | -
+
+### Disposition
+- Status: REVIEWED
+- Action: Documented; 1 structural candidate (retrieval head) + a cheap measure-first probe in TODO.md, selective head quantization in TODO_EXTRA. No Arc/SYCL evidence in the paper, so treat 1.75x as unproven on this hardware.

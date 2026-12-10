@@ -1,0 +1,77 @@
+Analyzed source: Hal9000AIML/arc-pro-b70-ubuntu-gpu-speedup-bugfixes
+Local clone: upstream_clones/arc-pro-b70-ubuntu-gpu-speedup-bugfixes
+# Clone: /var/home/fra/dev/intfer/upstream_clones/arc-pro-b70-ubuntu-gpu-speedup-bugfixes
+Date reviewed: 2026-12-10
+# Path style: intfer/<repo-relative path> | upstream/<clone-relative path> | external/<path outside both trees> | absent/<path the author asserts does not exist>. Every citation carries a location (":line") and a path; bare basenames and absolute paths are refused.
+# Format: NAME | upstream file:line | what it does | intfer seam | round trips/launches removed | weight-format wall? no-P2P? | effort | already shipped?
+
+### Summary of Engine Architecture
+Not an engine: a patch bundle plus operator kit for llama.cpp SYCL and Vulkan on Intel Arc Pro B70
+(BMG G31, Xe2, 32GB). There is no source tree here -- the substance is 11 `git am` patches under
+`patches/` applied on llama.cpp master 073bb2c20 by `scripts/build-sycl.sh`, plus Mesa-26 install,
+systemd units, start scripts and a backend auto-selector (`scripts/b70-plan.py`). The techniques are
+Intel-Arc-generic (subgroup width, tile geometry, USM placement); the code they touch is
+llama.cpp-specific (Q4_K/Q8_0/MoE ggml formats). Measured claims are B70/B60 single-card.
+
+### Deep Code Inspection Findings
+- Read README.md, docs/backend-selection.md, docs/benchmarks.md, docs/tuning.md, install.sh,
+  scripts/build-sycl.sh, scripts/b70-plan.py and all 11 patches in `patches/`.
+- NATIVE SUBGROUP WIDTH (the largest patch, 526+/232-): `upstream/patches/0001-SYCL-use-native-subgroup-size-for-K-quant-DMMV-kerne.patch:940`
+  launches Q2_K..Q6_K DMMV with `WARP_SIZE` (16) instead of `QK_WARP_SIZE` (32), and each thread
+  now loops `im = 0..1` over both halves of the QK_K=256 block (:94-123) so total work is
+  preserved; also fills the missing reorder-aware Q4_K/Q6_K DMMV dispatch that previously hit
+  `GGML_ABORT("Unimplemented dequantize case case for q4_k reorder")` (:1029-1030, :1036-1041).
+  Claimed 2.3-2.7x prefill, neutral tg (:20).
+- XE2/XE3 DETECTION: `upstream/patches/0001-vulkan-Detect-Intel-Xe3-separately-from-Xe2.patch:32-36`
+  distinguishes Xe2 from Xe3 by `maxComputeWorkgroupSubgroups` (64 vs 80) after the SIMD16 check,
+  and makes every later `architecture == INTEL_XE2` test `XE2 || XE3` (:59, :95-96, :108).
+- WARPTILE TWEAK: `upstream/patches/0001-vulkan-Tweak-Xe2-warptile-configuration.patch:78-80`
+  halves the large warptile K-block (128->64) and sets `l_wg_denoms = {128, 64, 1}` for Xe2
+  coopmat; the commit message reports `matmul_f16_l` spills 75 -> 0 and BF16 pp +66-68% (:34-37).
+- SMALL-GEMM ROUTING: `upstream/patches/0001-sycl-route-small-f32-matmuls-to-oneMKL-bypass-oneDNN.patch:19-20`
+  computes `gemm_flops = row_diff * src1_ncols * ne10` and bypasses oneDNN for
+  `gemm_flops < 256*256*256`, calling oneMKL BLAS directly (:45).
+- REORDER OOM: `upstream/patches/0001-SYCL-fix-reorder-crash-when-device-memory-is-full.patch:41-52`
+  tries device malloc, falls back to `sycl::malloc_host`, and (:192-196) only sets
+  `optimized_feature.reorder = true` when the reorder actually ran -- the commit message records
+  that the stale flag made DMMV/MMVQ read AoS data as SoA ("garbage output or NaN", :18-21).
+  A RAII buffer + `GGML_SYCL_HOST_MEM_FALLBACK` CMake option follow in
+  `upstream/patches/0001-SYCL-add-RAII-temp-buffer-class-macro-guard-for-host.patch:75-118` and :33.
+- Q8_0 REORDER: `upstream/patches/0001-SYCL-Fix-Q8_0-reorder-add-missing-dequantize-path-fo.patch:58-79`
+  wires a reorder-aware dequantizer into both `ggml_get_to_fp16_sycl` and `ggml_get_to_fp32_sycl`,
+  because the GEMM/prefill path still read reordered weights with the standard dequantizer (:12-16).
+- MOE FUSION: `upstream/patches/0001-sycl-fused-MoE-mul_mat_vec_q-for-TG.patch:127-128`
+  collapses `n_experts_used` MMVQ launches into one ids-aware kernel (:203 grid dim 1 =
+  n_experts_used) and removes the per-call host sync; bench tg128 33.47 -> 45.85 (:36-42).
+- BF16 GET_ROWS: `upstream/patches/0001-SYCL-Add-BF16-support-to-GET_ROWS-operation.patch:28-31`
+  adds `GGML_TYPE_BF16` to the get_rows dispatch (reusing the float template) and :43 to
+  supports_op, so a BF16 embedding tensor stops falling back to CPU per token.
+- FATTN-TLA: `upstream/patches/0001-fattn-tla-Phase-1-skeleton-stub-CMake-option-default.patch:34`
+  is a default-OFF CMake option whose body (:47-53) only `fprintf`s a stub message. No kernel.
+- DOCS-ONLY: `upstream/patches/0001-SYCL-document-GGML_SYCL_HOST_MEM_FALLBACK-build-opti.patch:19`.
+- OPERATOR LEVERS (not code, but the measured part): `upstream/docs/tuning.md:9-13` --
+  `GGML_SYCL_DISABLE_OPT=1` mandatory on MoE, never set `SYCL_CACHE_PERSISTENT=1`,
+  `UR_L0_ENABLE_RELAXED_ALLOCATION_LIMITS=1` for >4GB single allocations; `-t 1` and
+  `--defrag-thold 0.1` at `upstream/docs/tuning.md:24-26`; co-tenanting two SYCL servers on one
+  card is a 10x loss (`upstream/docs/backend-selection.md:32-34`).
+
+### Candidates for TODO.md (Directly helps 27B DashQ INT2 on 2x B580)
+VRAM-full degradation instead of abort on shard allocation | upstream/patches/0001-SYCL-fix-reorder-crash-when-device-memory-is-full.patch:41-52 | try device allocation, fall back to host-visible memory so the kernel still runs over PCIe, and refuse the optimization when neither succeeds | intfer/src/engine/engine.cpp:245-272 (`pool_acquire` calls `sycl::malloc_device`/`malloc_shared` then `std::abort()` on nullptr) | 0 (allocation placement, no round trip) | no weight-format wall; no P2P (host fallback is exactly the no-P2P shape) | S | no -- intfer aborts where the upstream degrades; the shared-USM default (`weights_device_usm()` at intfer/src/engine/engine.cpp:236-243) is the same idea pre-shipped for the normal case only
+Optimization flag cleared when the optimization is skipped | upstream/patches/0001-SYCL-fix-reorder-crash-when-device-memory-is-full.patch:192-196 | set `optimized_feature.reorder` only after a successful reorder, so consumers never decode AoS bytes as SoA | intfer/src/engine/engine.cpp:3744-3766 (`sc.dpas48 = false` and a row-major fill when `repack_dpas412` refuses) | 0 | no weight-format wall; no P2P | S | PARTLY -- the repack-refusal path already clears the flag; the OOM path aborts before it can
+Relaxed Level-Zero allocation limit / chunked KV slabs | upstream/docs/tuning.md:10 | `UR_L0_ENABLE_RELAXED_ALLOCATION_LIMITS=1` lifts L0's >4GB per-allocation cap for long-context KV | intfer/examples/intfer_cli/main.cpp:5444 (one `sycl::malloc_device` of `capacity * n_kv * head_dim * 2` bytes) seeded by `kv_capacity()` at intfer/examples/intfer_cli/main.cpp:4986-4995 (cap up to 262144) | 0 | no weight-format wall; no P2P | S | no -- no env handling anywhere (grep of `UR_L0` in intfer/src and intfer/include: no hits); not reached at the default cap 1024 (intfer/examples/intfer_cli/main.cpp:4989) nor at the E2 check's 8192 (intfer/scripts/checks/check_e2_ctx.sh:36), but reachable at the 262144 ceiling
+Size-thresholded BLAS routing (oneMKL vs own kernel) | upstream/patches/0001-sycl-route-small-f32-matmuls-to-oneMKL-bypass-oneDNN.patch:19-20 | pick the library by FLOP count instead of library identity | intfer/src/gemm/quant_gemm.cpp:3275-3291 routes FP16, M>=8, behind INTFER_ONEMKL only | 0 (kernel choice) | no weight-format wall; no P2P | S | PARTLY -- the routing seam exists but is not size-thresholded and has no small-M arm, which intfer's own roofline note at intfer/src/gemm/quant_gemm.cpp:3266-3267 says cannot pay at M=1
+
+### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
+K-quant DMMV native subgroup width | upstream/patches/0001-SYCL-use-native-subgroup-size-for-K-quant-DMMV-kerne.patch:928 | launch K-quant DMMV at the device's native 16-wide subgroup and split each QK_K block across the loop | intfer/src/gemm/quant_gemm.cpp:151-171 (`intfer_query_subgroup_width`/`get_kThr`, already device-queried) | 0 | WEIGHT-FORMAT WALL for Q2_K..Q6_K (intfer weights are DashQ INT2); TECHNIQUE ALREADY SHIPPED | no P2P | S | TECHNIQUE yes; a subgroup-cooperative decode reduction was QUARANTINED for wrong ids (intfer/src/gemm/quant_gemm.cpp:2046-2081)
+Fused MoE mul_mat_vec_q for TG | upstream/patches/0001-sycl-fused-MoE-mul_mat_vec_q-for-TG.patch:127-128 | one ids-aware kernel replaces n_experts_used MMVQ launches and the host sync | none -- grep of `expert|moe|mul_mat_id` in intfer/src: no hit | n_experts_used-1 launches per MoE layer | WEIGHT-FORMAT WALL (Q4_K/Q8_0 experts) and MoE-only; intfer's 27B is dense | no P2P | L | no
+BF16 GET_ROWS | upstream/patches/0001-SYCL-Add-BF16-support-to-GET_ROWS-operation.patch:28-31 | a device gather for BF16 tables instead of a CPU fallback | intfer/examples/intfer_cli/main.cpp:6560 (host FP32 `embed + token*H` row copy); BF16 exists only as a safetensors input dtype at intfer/src/quant/safetensors.cpp:307-309 | 1 host->device transfer per token upstream; intfer has no device gather to fix | WALL: intfer's embed is host FP32, not a BF16 ggml tensor | no P2P | M | no
+Q8_0 reorder-aware dequantize | upstream/patches/0001-SYCL-Fix-Q8_0-reorder-add-missing-dequantize-path-fo.patch:58-79 | every reader of a reordered tensor must know the layout | intfer/src/engine/engine.cpp:3744-3766 | 0 | WALL: Q8_0 layout; intfer's repack is host-side into a separate tile buffer, not in place | no P2P | S | the flag-clear half is shipped
+Xe2 warptile retune | upstream/patches/0001-vulkan-Tweak-Xe2-warptile-configuration.patch:78-80 | shrink the large coopmat K-block to zero register spills | intfer/src/gemm/quant_gemm.cpp:2415-2427 (`xmx_tile_cfg`) | 0 | n/a -- Vulkan shader, intfer is SYCL-only | no P2P | M | no -- and intfer's tile axis is bounded by legality, not taste: TK=32 is ILLEGAL on B580 (intfer/src/gemm/quant_gemm.cpp:2402-2414)
+Xe3 arch detection | upstream/patches/0001-vulkan-Detect-Intel-Xe3-separately-from-Xe2.patch:32-36 | classify the device generation from subgroup/workgroup limits | intfer/src/device/device_manager.cpp:37-54 records name, VRAM and CU only -- no architecture field | 0 | no wall | no P2P | S | no; low value while the target is one arch (B580)
+Host-memory fallback build option + docs | upstream/patches/0001-SYCL-add-RAII-temp-buffer-class-macro-guard-for-host.patch:33 | a CMake option guarding a kernel-6.8+ host-access path | intfer/src/engine/engine.cpp:236-243 | 0 | no wall | no P2P | S | the capability is the shared-USM default; a build option is not needed
+sycl-tla Flash-Attention graft stub | upstream/patches/0001-fattn-tla-Phase-1-skeleton-stub-CMake-option-default.patch:47-53 | nothing -- a default-OFF option and an fprintf | intfer/src/attention/flash_attention.cpp:30-147 (device FA already shipped, INTFER_FA_DECODE) | 0 | no wall | no P2P | S | no; the upstream itself says enabling it regresses (upstream/README.md:92)
+GGML_SYCL_DISABLE_OPT / cache-poisoning levers | upstream/docs/tuning.md:9-13 | disable the fused-reorder-MMVQ path and the persistent kernel cache on Xe2 | intfer/src/gemm/quant_gemm.cpp:769-788 (every risky decode arm already has an INTFER_NO_* kill switch) | 0 | no wall | no P2P | S | mostly -- intfer has kill switches; it has no `SYCL_CACHE_PERSISTENT` handling to remove
+
+### Disposition
+- Status: REVIEWED
+- Action: the bundle carries no Intel-Xe kernel code of its own, and its one broadly transferable SYCL lesson (native subgroup width) is already shipped in intfer as the device-queried `get_kThr()`; the two genuinely new items are allocation-failure degradation and a >4GB KV slab, both recorded for TODO.md.

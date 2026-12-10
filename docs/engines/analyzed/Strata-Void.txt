@@ -1,0 +1,73 @@
+# Jumbomuffin777/Strata-Void -- fork survey record (2026-12-10)
+# Fork of Niko1221/Strata (branched from upstream a5682fe, per CHANGELOG.md:4). Strata itself is already reviewed in
+# intfer/docs/engines/analyzed/strata.txt (S1-S4); this record re-derives the fork's own deltas by reading source and
+# by diffing against the local upstream/ Strata clone. Path style: intfer/<repo-relative path> |
+# upstream/<clone-relative path, the clone named below> | absent/<a path the author asserts does not exist>.
+
+Analyzed source: Jumbomuffin777/Strata-Void
+Local clone: upstream_clones/Strata-Void
+Date reviewed: 2026-12-10
+
+### Summary of Engine Architecture
+Strata-Void is a fork of Strata's C++/CUDA/HIP engine (upstream/src/, upstream/include/) plus the experimental Intel
+Arc SYCL port (upstream/sycl/, dpct-migrated DPC++). The engine is a MoE runtime for Qwen3.8-Flash-Next and its
+variants, weighting in ggml IQ4_XS / IQ4_NL / Q2_0 / IQ3_S blocks -- there is NO DashQ INT2 anywhere in the clone
+(case-insensitive grep for "dashq" = 0 hits; the engine formats are IQ4_XS/IQ4_NL/Q2_0). The fork's own CHANGELOG
+lists four additions over Strata: (1) fast IQ4_XS/IQ4_NL -> FP16 dequant on the prompt path; (2) `--slot-context N`,
+a per-slot KV capacity smaller than the main context; (3) `ckpt=N` shared-prefix checkpoints; (4) a Python
+task-parallel/context-provider server layer. Re-reading the source, (1) and (2) are the only engine-side deltas that
+are truly fork-new: upstream Strata already ships `--batch`/`--batch-groups` and `ckpt=` (upstream Strata's
+sycl/src/program/generate.cpp:625-628,9560-9580), while `--slot-context` is absent from Strata entirely.
+
+### Deep Code Inspection Findings
+Read in full or in part: upstream/sycl/src/kernels/cuda/iq_kernels.dp.cpp:1970-2090,2449-2576, upstream/sycl/src/
+kernels/cuda/gdn.dp.cpp:1-60, upstream/sycl/src/kernels/cuda/fused_gdn.dp.cpp:1-60, upstream/sycl/src/kernels/cuda/
+qsa_prompt_attn_xmx.dp.cpp:1-190, upstream/sycl/src/kernels/cuda/kv_stream.dp.cpp:1-40, upstream/sycl/src/core/
+peer_experts.cpp (whole), upstream/sycl/src/core/session.cpp:56-120, upstream/sycl/src/program/generate.cpp:505-530,
+1485-1545,3160-3196,6188-6198,6398-6410,6436-6510,6640-6676,6798-6812,7210-7270, upstream/sycl/include/strata/
+env_flag.hpp, upstream/sycl/include/strata/split_trace.hpp, upstream/src/kernels/cuda/native_mmvq.cu:1025-1095,
+upstream/docs/BENCHMARKS.md:84-120, upstream/docs/ARCHITECTURE.md, upstream/CHANGELOG.md:1-60.
+
+Fast IQ4 dequant. Four helpers -- iq4_sub_store (upstream/sycl/src/kernels/cuda/iq_kernels.dp.cpp:1993), iq4xs_sub
+(:2009), iq4nl_block (:2020) -- plus dispatchers dq_fast_flat (:2037) and dq_fast_gu (:2061), gated by STRATA_DQ_FAST
+via dq_fast_on (:2032-2034) and called from iq_dequant_f16 (:2451) and iq_dequant_gu_f16 (:2552); a kill switch
+iq_set_dq_fast is at :2385. ONE work-item per 32-value sub-block: the 16 code bytes are read as two 8-byte loads
+(IQ4_XS) or eight 2-byte loads (IQ4_NL, whose 18-byte blocks are only 2-aligned), then four 16-byte
+sycl::vec<sycl::half,8> stores. The generic kernel it replaces runs 32-thread work-groups with 64-byte-strided stores.
+dq_fast_gu fuses gate and up into one launch (parity by g >= per_mat, :2072-2077). Measured (upstream/docs/
+BENCHMARKS.md:86-95): 334 -> 659 tok/s at 16K with --prefill 2048, 195 -> 417 with --prefill 512, bit-identical.
+NOTE: the native .cu engine has no such fast path (grep dq_fast over upstream/src/kernels/cuda/iq_kernels.cu = 0) --
+the dequant is SYCL-port-only.
+
+`--slot-context N`. Declared at upstream/sycl/src/program/generate.cpp:514-518, parsed at :1491, resolved to slot_cells
+at :3170, used to size each slot session at :3176-3195 (session_bytes/session_init at upstream/sycl/src/core/
+session.cpp:56,77) and to cap admission at :6402 and :6802-6806, reported as INFO slot_ctx at :6194-6196. Absent
+from upstream Strata (grep slot_context over the Strata clone = 0 hits). Documented motivation is VRAM (upstream/
+docs/BENCHMARKS.md:104-120: six full-size slots did not start at 32K on 88 GB).
+
+ckpt=N and --batch-groups. `INFO prefix_ckpt=1` at :6194, `ckpt=N` parsed at :6645-6672, turned into a prompt-read
+boundary at :7217-7219, checkpointed at :7266. `--batch-groups` (pipelining slot groups through layer-split stages) is
+at :519-521,1490,6438-6505. Both exist in upstream Strata already -- ckpt at upstream Strata's generate.cpp:9560-9580,
+batch-groups at :625-628 -- so the fork only documents/ports them for SYCL.
+
+Multi-device. The SYCL port's --peer-device tier is a STUB: upstream/sycl/src/core/peer_experts.cpp:19-23 refuses
+with "the second-GPU expert tier is not ported to SYCL yet". The P2P/mapped-host machinery lives only in the
+CUDA/HIP engine (upstream/src/prefill/prefill.cpp:440-444,1162,1261,2449-2462). No no-P2P multi-device technique is
+new here for a SYCL target.
+
+### Candidates for TODO.md (Directly helps 27B DashQ INT2 on 2x B580)
+# Format: NAME | upstream file:line | what it does | intfer seam | round trips/launches removed | weight-format wall? | no-P2P? | effort | already shipped?
+(none)
+
+### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
+# Format: NAME | upstream file:line | what it does | intfer seam | round trips/launches removed | weight-format wall? | no-P2P? | effort | already shipped?
+Fast IQ4_XS/IQ4_NL -> FP16 dequant (dq_fast_flat / dq_fast_gu) | upstream/sycl/src/kernels/cuda/iq_kernels.dp.cpp:1993-2079,2451,2552 | one work-item per 32-value sub-block: wide contiguous code loads + four 16-byte vector stores, gate/up fused into one launch | none for the format (grep iq4_xs/iq4nl over intfer/src intfer/include = 0 hits); the technique's spirit is already fused in intfer at intfer/include/intfer/gemm/quant_gemm.hpp:167-173 (INT2/INT4 weights dequantized into an FP16 SLM tile, then joint_matrix) | 1 launch for gate+up vs 2 | WEIGHT-FORMAT WALL: needs IQ4_XS/IQ4_NL blocks, not DashQ INT2 | no P2P | low-medium | no
+--slot-context N (per-slot KV capacity) | upstream/sycl/src/program/generate.cpp:514-518,3170,6402,6802-6806 | sizes each batch slot's session for N cells so many small slots fit beside one long context | absent in intfer: grep -ci "slotcontext|slot_ctx" over intfer/src intfer/include examples/intfer_cli = 0 hits; nearest seam is the single global grow-on-demand capacity at intfer/examples/intfer_cli/main.cpp:4986 (INTFER_KV_CAP, host std::vector KV) | 0 (capacity change, not a fusion) | no weight-format wall | no P2P | medium | no
+ckpt=N shared-prefix checkpoint restore | upstream/sycl/src/program/generate.cpp:7217-7219,7266 | request declares its first N tokens are a shared prefix; engine reads once, checkpoints, later requests restore | already shipped, more generally: intfer/examples/intfer_cli/main.cpp:10588-10604 (multi-entry LRU PrefixCache over KV/SSM state, token-level compare, INTFER_PCACHE_N default 4) | 0 new | no weight-format wall | no P2P | n/a | yes (more general)
+Task-Parallel Requests (planner -> subtasks -> synthesis) | upstream/serve/task_parallel.py:826-960 | splits one request into 2-8 internal requests run concurrently, then synthesizes one answer | absent in intfer: grep -ci "subtask|planner|task_parallel" over intfer/src intfer/include examples/intfer_cli = 0 hits | 0 (adds work) | no weight-format wall | no P2P involvement, but it is a Python server layer intfer does not have | high | no -- REJECTED: server-only orchestration, no GPU work removed
+Retrieval hook (ContextProvider / HttpContextProvider, BM25) | upstream/serve/context_pool.py:300-304,332-341 | one retrieval per request, provenance kept, fails open | absent in intfer: grep -ci "ContextProvider|retriev|BM25" over intfer/src intfer/include examples/intfer_cli = 0 hits | 0 | no weight-format wall | no P2P involvement | n/a | no -- REJECTED: host-side Python, no GPU work removed
+env_flag() strict boolean env parsing | upstream/sycl/include/strata/env_flag.hpp:1-31 | treats "", "0", "false", "no", "off" as off (the port used presence-only tests, so STRATA_VERIFY_NO_HOST=0 turned the switch ON) | intfer parses flags ad hoc, e.g. intfer/examples/intfer_cli/main.cpp:7327-7328 (`getenv(...) != nullptr && std::string(...) == "0"`), which is correct only where the "== 0" test is written | 0 | no weight-format wall | no P2P | trivial | no (hygiene, not a perf candidate)
+
+### Disposition
+- Status: REVIEWED
+- Action: NO TODO.md candidate. The fork's engine deltas are IQ4_XS/IQ4_NL-specific (fast dequant -> weight-format wall) or already shipped in intfer (ckpt -> PrefixCache; --batch-groups/ckpt exist in upstream Strata too); `--slot-context`, the fast dequant, the task-parallel/context-provider server layer and env_flag go to TODO_EXTRA.md as future-model/format or server-layer notes, none adopted for the 27B DashQ INT2 path.

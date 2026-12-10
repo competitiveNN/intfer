@@ -1,0 +1,32 @@
+Analyzed source: riceharvest/awesome-b70
+Local clone: upstream_clones/awesome-b70
+Date reviewed: 2026-12-10
+
+### Summary of Engine Architecture
+Not an engine: a curated hub for Arc Pro B70 owners (setup checks, engine choice, driver/engine bugs with workarounds, benchmarks, tested models), plus a measured performance guide and a test queue of lab notes. Applies mostly to B60/B50/B580/B570 too. Code is limited to scripts/leaderboard.py and its test.
+
+### Deep Code Inspection Findings
+- Read README.md, performance.md (head + quick picks), results/testq-001..007, and the results/ index.
+- MESA DRIVER MATTERS: performance.md "Mesa 25 vs 26" table -- llama.cpp Vulkan on the SAME binaries: Qwen3.6-35B-A3B decode 39.0 -> 86.1 tok/s (master), Qwen3.8-27B decode 13.2 -> 22.9 (master), 22.7 -> 25.3 (b70 build) when Mesa goes 25.3.6 -> 26.2.5. Mesa 26 costs ~10% on short prompts. Rule of thumb: on Mesa 25.x use SYCL; on Mesa 26 Vulkan is as fast or faster on decode.
+- SYCL vs VULKAN AT DEPTH (performance.md "SYCL vs Vulkan at depth"): SYCL wins decode (97.7 vs 64.3) but loses short prompts (1301 vs 1931 tok/s); for LONG prompts SYCL wins hugely -- "prompt after 32K context: 720 vs 86 tok/s on Vulkan (27B)".
+- LM_HEAD QUANTIZATION (results/testq-005-lmhead-retest.md:11-22): quantizing the lm_head to FP8 gives decode +3.2%/+3.4% and frees 0.47 GiB, with a -1 gsm8k (96/100, within the >= 95 bar). The MTP arm gains far more (+16.8% decode, 157.3 -> 183.7): "the drafter runs the lm_head every draft step, so its fp8 head counts k+1 times per step" -- quantizing the DRAFTER's own head pays k+1 times.
+- FUSION MATCHER HIT COUNTS (results/testq-006-sycl-qwen35moe-fusions.md:8-16): a SYCL fusion branch gave +15.5% tg128 (93.39 -> 107.92) with IDENTICAL greedy output. Hit counts: moe_gate_up 10280, moe_gate_residual_rms 10280, residual_rms_norm 10280, concat_state 7710, gdn_rms_gate 7710, qk_norm_rope 2570; zero hits for moe_shared_residual_rms, concat_state_direct, gdn_state_io. The transferable pattern is the *technique* of counting matcher hits to attribute a fusion gain and the specific fusions residual_rms_norm / gdn_rms_gate / qk_norm_rope.
+- MTP ON SYCL (results/testq-007-sycl-mmid-mtp.md): branch_mtp3 131.8 vs branch_none 83.9 tok/s (+57%), but master_none vs branch_none DIFFERS on code/prose (correctness open), and test-backend-ops MUL_MAT_ID aborted with a oneDNN misaligned-buffer error on the f32 path.
+- intfer checks: `rg -n -i 'gdn_rms_gate|qk_norm_rope|residual_rms_norm' src/ include/` (run by this reviewer) returns the intfer fusion sites in src/engine/engine.cpp; the FP8 lm_head is already the DPAS INT8 path (docs/seam_audit_b.md:31); no Mesa-driver matrix exists in intfer (`rg -n -i 'mesa' scripts/ docs/` => only upstream survey mentions).
+
+### Candidates for TODO.md (Directly helps 27B DashQ INT2 on 2x B580)
+NAME | upstream file:line | what it does | intfer seam | round trips/launches removed | weight-format wall? | no-P2P? | effort | already shipped?
+Drafter's own LM head quantized (k+1 payoff) | upstream/results/testq-005-lmhead-retest.md:11-22 | The MTP drafter runs the lm_head every draft step, so quantizing the drafter's head pays k+1 times per step: +16.8% decode (157.3 -> 183.7) vs +3.2% for the target's head | intfer/src/engine/engine.cpp:1077 (target head is DPAS INT8); check the draft producer's head path | fewer head bytes per draft step | no (head precision, not weight format) | no | S-M | partial (target head int8 per seam_audit_b.md:31; drafter head unverified)
+Fusion matcher hit-count attribution | upstream/results/testq-006-sycl-qwen35moe-fusions.md:8-16 | Counts each fusion matcher's hits to attribute a +15.5% gain and identify matchers that never fire (moe_shared_residual_rms, concat_state_direct, gdn_state_io = 0) | intfer has fusions in src/engine/engine.cpp but no per-matcher hit counter | fewer launches if dead matchers are pruned | no | no | S | absent in intfer
+Mesa driver version in the perf matrix | upstream/performance.md (Mesa 25 vs 26) | Same binary, Mesa 25.3.6 -> 26.2.5: 27B decode 13.2 -> 22.9 tok/s; driver version dominates engine choice | intfer benchmark records do not name the Mesa version (`rg -n -i 'mesa' scripts/ docs/` => upstream survey only) | none (measurement discipline) | no | no | S | absent in intfer
+SYCL-vs-Vulkan depth crossover | upstream/performance.md (SYCL vs Vulkan at depth) | SYCL wins decode and long-prompt prefill (720 vs 86 tok/s after 32K) but loses short prompts (1301 vs 1931) | context for intfer's SYCL-only choice | none | no | no | - | data point
+
+### Candidates for TODO_EXTRA.md (Future models / alternative weight formats)
+NAME | upstream file:line | what it does | intfer seam | round trips/launches removed | weight-format wall? | no-P2P? | effort | already shipped?
+MoE gate-up / gate-residual-rms fusion matchers | upstream/results/testq-006-sycl-qwen35moe-fusions.md:8-16 | MoE-specific fusions (moe_gate_up, moe_gate_residual_rms) | none in intfer (no MoE op) | - | no | no | M | -
+vLLM B70 cookbook throughput | upstream/results/vllm-64-users.md:1 | 64 concurrent users 1420-1511 generation tok/s | none | - | engine-specific | no | L | -
+Nemotron Bolt / GGUF ladder | upstream/results/bolt-gguf-ladder.md:1 | Other model families on B70 | none | - | checkpoint-specific | no | L | -
+
+### Disposition
+- Status: REVIEWED
+- Action: Documented; drafter-head quantization, fusion hit-count attribution, Mesa-version discipline and the SYCL/Vulkan crossover in TODO.md; MoE/other-engine items in TODO_EXTRA.
